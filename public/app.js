@@ -626,15 +626,19 @@ function follow(s) {
   if (!view.pinned && s.agentId && s.index !== view.focus && !(now && now.agentId)) look(s.index);
   else renderTabs();
 }
+const turn = {}; // a slow picture must never replace a newer one
 async function showPicture(index, url) {
+  const mine = (turn[index] = (turn[index] || 0) + 1);
   const next = new Image();
   next.src = url;
   try { await next.decode(); } catch { return false; }
+  if (mine !== turn[index]) return false;
   view.pics[index] = url;
   if (view.focus === index) {
     $('blank').textContent = '';
     $('pic').src = url;
     await $('pic').decode().catch(() => {});
+    if (mine !== turn[index]) return false;
   }
   return true;
 }

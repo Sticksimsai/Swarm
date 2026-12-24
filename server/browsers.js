@@ -101,8 +101,9 @@ class Slot {
       const buf = await this.page.screenshot({ type: 'jpeg', quality: 62 });
       this.lastFrameAt = 0;
       this.push(buf);
+      return true;
     } catch {
-      /* page busy */
+      return false; // page busy
     }
   }
 
@@ -130,7 +131,7 @@ class Slot {
       }, VIEW)
       .catch(() => []);
     this.scanned = true;
-    await this.snap(); // picture first, then the positions that belong to it
+    if (!(await this.snap())) this.boxes = []; // positions only ever go out with their own picture
     this.announce();
   }
 
