@@ -64,6 +64,7 @@ function renderPanes() {
   if (document.querySelectorAll('.pane').length !== S.slots.length) {
     document.querySelectorAll('.pane').forEach((p) => p.remove());
     const left = Math.ceil(S.slots.length * 0.6);
+    $('stage').classList.toggle('solo', S.slots.length === 1);
     S.slots.forEach((s, i) => {
       const pane = el('section', 'pane');
       pane.id = 'pane' + s.index;
@@ -73,7 +74,6 @@ function renderPanes() {
       if (s.live) {
         const img = el('img');
         img.alt = `Live view of browser ${s.index + 1}`;
-        if (!REPLAY) img.src = '/stream/' + s.index;
         view.append(img);
       } else view.append(el('p', null, 'This browser is offline.'));
       pane.append(bar, view);
@@ -81,7 +81,41 @@ function renderPanes() {
       else $('wingR').insertBefore(pane, $('runs'));
     });
   }
-  S.slots.forEach(updatePane);
+  S.slots.forEach((s) => { updatePane(s); if (s.n) loadShot(s.index); });
+}
+// One picture in flight per browser; positions wait for the picture they were measured on.
+const shots = {};
+async function loadShot(index) {
+  const q = (shots[index] ??= { busy: false, again: false, shown: 0, waiting: null, url: '' });
+  if (REPLAY) return;
+  if (q.busy) { q.again = true; return; }
+  q.busy = true;
+  try {
+    const res = await fetch('/frame/' + index);
+    if (res.ok) {
+      const url = URL.createObjectURL(await res.blob());
+      const img = document.querySelector(`#pane${index} img`);
+      if (img) {
+        const next = new Image();
+        next.src = url;
+        await next.decode();
+        img.src = url;
+        await img.decode().catch(() => {});
+        if (q.url) URL.revokeObjectURL(q.url);
+        q.url = url;
+        checkTone();
+      }
+      q.shown = Number(res.headers.get('X-Frame'));
+      settle(index);
+    }
+  } catch { /* the next picture will do */ }
+  q.busy = false;
+  if (q.again) { q.again = false; loadShot(index); }
+}
+function settle(index) {
+  const q = shots[index];
+  const s = S.slots.find((x) => x.index === index);
+  if (q && s && q.waiting && q.shown >= q.waiting.n) { s.boxes = q.waiting.boxes; q.waiting = null; }
 }
 function updatePane(s) {
   const pane = $('pane' + s.index);
@@ -108,7 +142,7 @@ function checkTone() {
     } catch { /* frame not ready */ }
   });
 }
-if (!REPLAY) setInterval(checkTone, 120);
+if (!REPLAY) setInterval(checkTone, 1000);
 
 // ---------- minds ----------
 const minds = {};
@@ -523,7 +557,17 @@ const ON = {
     regroup();
     if (openId === t.id && (t.status === 'done' || t.status === 'failed')) showDossier(t.id);
   },
-  browser(s) { const i = S.slots.findIndex((x) => x.index === s.index); if (i >= 0) S.slots[i] = s; updatePane(s); },
+  browser(s) { const i = S.slots.findIndex((x) => x.index === s.index); if (i < 0) return;
+    if (!REPLAY && s.boxes.length) {
+      const q = (shots[s.index] ??= { busy: false, again: false, shown: 0, waiting: null, url: '' });
+      q.waiting = { n: s.n, boxes: s.boxes };
+      s.boxes = [];
+      S.slots[i] = s;
+      settle(s.index);
+    } else S.slots[i] = s;
+    updatePane(s);
+  },
+  shot(x) { loadShot(x.index); },
   brain(b) { S.brainCount = b.count; },
   stats(s) { S.stats = s; },
 };

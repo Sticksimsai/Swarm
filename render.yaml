@@ -2,7 +2,7 @@ services:
   - type: web
     name: swarm
     runtime: docker
-    plan: standard        # three live Chromium pages need about 2 GB; starter (512 MB) will run out
+    plan: starter         # 512 MB: one live browser. For three, use standard with BROWSERS=3 and LITE=0
     healthCheckPath: /healthz
     disk:
       name: swarm-data
@@ -16,7 +16,9 @@ services:
       - key: SWARM_MODEL
         value: claude-sonnet-5-6
       - key: BROWSERS
-        value: "3"
+        value: "1"
+      - key: LITE
+        value: "1"
       - key: MAX_TASKS_PER_DAY
         value: "24"
       - key: SCOUT

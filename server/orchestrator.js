@@ -102,14 +102,15 @@ const PROMPTS = {
 async function runRole(task, roleId) {
   const role = ROLE[roleId];
   let slot = null;
-  setAgent(roleId, { status: 'working', taskId: task.id, action: 'starting', tokens: 0, context: 0, tools: 0 });
-  mark(task, roleId, 'working');
+  setAgent(roleId, { status: 'waiting', taskId: task.id, action: '', tokens: 0, context: 0, tools: 0 });
   try {
     if (role.browser) {
       setAgent(roleId, { action: 'waiting for a browser' });
       slot = await acquire();
       await slot.claim(role.name, roleId);
     }
+    setAgent(roleId, { status: 'working', action: 'starting' });
+    mark(task, roleId, 'working');
     const { tools, handlers } = buildTools({ names: role.tools, slot, task });
     const res = await runAgent({
       system: SYSTEM(role),

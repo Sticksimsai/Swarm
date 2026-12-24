@@ -1,17 +1,17 @@
 // A pool of real headless Chromium pages. Each one is screencast live to the dashboard
-// as an MJPEG stream, so what you see on the wall is the browser the agent is driving.
-import { EventEmitter } from 'node:events';
+// picture by picture, so what you see on the wall is the browser the agent is driving.
 import { chromium } from 'playwright-core';
 import { assertPublicUrl, hostAllowed } from './guard.js';
 import { emit, bump } from './store.js';
+import { startMemoryGuard } from './memory.js';
 
 const COUNT = Math.max(1, Math.min(6, Number(process.env.BROWSERS || 3)));
+// LITE=1 trades some fidelity for memory, so one browser fits a 512 MB server.
+const LITE = process.env.LITE === '1';
 const VIEW = { width: 1120, height: 700 };
 
-class Slot extends EventEmitter {
+class Slot {
   constructor(index) {
-    super();
-    this.setMaxListeners(0);
     this.index = index;
     this.agent = null;
     this.agentId = null;
@@ -19,12 +19,13 @@ class Slot extends EventEmitter {
     this.url = '';
     this.title = '';
     this.frame = null;
+    this.n = 0; // picture number, so the dashboard can match positions to pictures
     this.page = null;
     this.lastFrameAt = 0;
   }
 
   meta() {
-    return { index: this.index, agent: this.agent, agentId: this.agentId, url: this.url, title: this.title, boxes: this.boxes, live: !!this.page };
+    return { index: this.index, agent: this.agent, agentId: this.agentId, url: this.url, title: this.title, boxes: this.boxes, n: this.n, live: !!this.page };
   }
 
   announce() {
@@ -32,6 +33,7 @@ class Slot extends EventEmitter {
   }
 
   async init(browser) {
+    this.parked = false;
     const context = await browser.newContext({
       viewport: VIEW,
       acceptDownloads: false,
@@ -41,6 +43,7 @@ class Slot extends EventEmitter {
     await context.route('**/*', async (route) => {
       try {
         const u = new URL(route.request().url());
+        if (LITE && ['media', 'font'].includes(route.request().resourceType())) return route.abort('blockedbyclient');
         if (u.protocol === 'http:' || u.protocol === 'https:') {
           if (!(await hostAllowed(u.hostname))) return route.abort('blockedbyclient');
           bump('requests');
@@ -54,22 +57,29 @@ class Slot extends EventEmitter {
       if (this.page && p !== this.page) p.close().catch(() => {}); // no popups
     });
     this.page = await context.newPage();
+    this.page.on('crash', () => {
+      this.page = null;
+      console.error(`[browsers] page ${this.index + 1} crashed; relaunching`);
+      if (browser) browser.close().catch(() => {}); // the disconnect handler brings everything back
+    });
     this.page.on('dialog', (d) => d.dismiss().catch(() => {}));
     const cdp = await context.newCDPSession(this.page);
     cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
       cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
       this.push(Buffer.from(data, 'base64'));
     });
-    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 55, maxWidth: VIEW.width, maxHeight: VIEW.height, everyNthFrame: 2 });
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 55, maxWidth: VIEW.width, maxHeight: VIEW.height, everyNthFrame: LITE ? 4 : 2 });
     await this.snap();
   }
 
   push(buf) {
+    if (this.parked) return; // keep the last real picture on the wall
     const now = Date.now();
     if (now - this.lastFrameAt < 180) return; // ~5 fps is plenty
     this.lastFrameAt = now;
     this.frame = buf;
-    this.emit('frame', buf);
+    this.n += 1;
+    emit('shot', { index: this.index, n: this.n });
   }
 
   async snap() {
@@ -106,7 +116,24 @@ class Slot extends EventEmitter {
 
   // Navigate and hand back what a reader needs: title, text, links.
   async open(rawUrl) {
+    this.tooHeavy = false;
+    try {
+      const result = await this.read(rawUrl);
+      if (this.tooHeavy) throw new Error('page dropped');
+      return result;
+    } catch (e) {
+      if (!this.tooHeavy) throw e;
+      this.title = 'too heavy, skipped';
+      this.boxes = [];
+      this.announce();
+      throw new Error('That page needs more memory than this server has, so it was skipped. Try a lighter page, such as the docs or the repository.');
+    }
+  }
+
+  async read(rawUrl) {
     const url = await assertPublicUrl(rawUrl);
+    if (!(await ready(this))) throw new Error('The browser is restarting; try again');
+    this.parked = false;
     this.url = url;
     this.title = 'loading…';
     this.boxes = [];
@@ -166,6 +193,10 @@ class Slot extends EventEmitter {
   }
 
   release() {
+    if (LITE && this.page) {
+      this.parked = true;
+      this.page.goto('about:blank').catch(() => {}); // hand the page's memory back
+    }
     this.agent = null;
     this.agentId = null;
     this.announce();
@@ -174,22 +205,34 @@ class Slot extends EventEmitter {
 
 export const slots = Array.from({ length: COUNT }, (_, i) => new Slot(i));
 let browser = null;
+let stopping = false;
+
+async function ready(slot) {
+  for (let i = 0; i < 40 && !slot.page; i++) await new Promise((r) => setTimeout(r, 500));
+  return !!slot.page;
+}
 export let browserError = null;
+
+startMemoryGuard(() => {
+  for (const s of slots) s.tooHeavy = true;
+});
 
 export async function startBrowsers() {
   try {
     browser = await chromium.launch({
       headless: true,
       executablePath: process.env.CHROME_PATH || undefined,
-      channel: process.env.CHROME_PATH ? undefined : 'chromium',
-      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--mute-audio'],
+      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--mute-audio', ...(LITE ? ['--renderer-process-limit=1', '--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process', '--disable-extensions', '--js-flags=--max-old-space-size=160'] : [])],
+    });
+    browser.on('disconnected', () => {
+      for (const s of slots) s.page = null;
+      if (stopping) return;
+      browserError = 'restarting';
+      console.error('[browsers] chromium exited; relaunching');
+      setTimeout(startBrowsers, 1000);
     });
     for (const s of slots) await s.init(browser);
-    browser.on('disconnected', () => {
-      browserError = 'Browser process exited';
-      for (const s of slots) s.page = null;
-      console.error('[browsers] chromium exited; restart the service');
-    });
+    browserError = null;
     console.log(`[browsers] ${slots.length} live`);
   } catch (e) {
     browserError = e.message.split('\n')[0];
@@ -198,5 +241,6 @@ export async function startBrowsers() {
 }
 
 export async function stopBrowsers() {
+  stopping = true;
   if (browser) await browser.close().catch(() => {});
 }

@@ -33,7 +33,7 @@ Black is the machine at rest, white is the machine at work.
 ## Run it
 
     npm install
-    npx playwright-core install chromium
+    npx playwright-core install chromium-headless-shell
     cp .env.example .env    # fill in ANTHROPIC_API_KEY and ADMIN_KEY
     node --env-file=.env server/index.js
 
@@ -43,6 +43,12 @@ Open http://localhost:3000, paste a link, enter the summon key, press Summon.
 
 `render.yaml` describes the service (Docker, a 1 GB disk for the brain, health check).
 Set `ANTHROPIC_API_KEY`; Render generates `ADMIN_KEY`. Everything else is optional.
+
+### Server size
+
+- **Starter (512 MB)**: the default here. One browser that the agents take turns with, `LITE=1`. If a
+  page would use too much memory it is dropped and the agent is told to try a lighter one.
+- **Standard (2 GB)**: set `plan: standard`, `BROWSERS=3`, `LITE=0`. Three agents browse at once.
 
 ## Switches (all off until you set them)
 

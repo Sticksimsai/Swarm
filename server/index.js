@@ -93,32 +93,11 @@ app.get('/api/stream', (req, res) => {
   });
 });
 
-// Live view of one browser as MJPEG: works in a plain <img>.
-app.get('/stream/:index', (req, res) => {
-  const slot = slots[Number(req.params.index)];
-  if (!slot) return res.status(404).end();
-  res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=frame', 'Cache-Control': 'no-store', Connection: 'close' });
-  res.write('--frame\r\n');
-  const send = (buf) => {
-    if (res.writableLength > 1_500_000) return; // slow viewer: drop frames rather than queue them
-    res.write(`Content-Type: image/jpeg\r\nContent-Length: ${buf.length}\r\n\r\n`);
-    res.write(buf);
-    res.write('\r\n--frame\r\n'); // closing the part now makes browsers show this frame at once
-  };
-  if (slot.frame) send(slot.frame);
-  slot.on('frame', send);
-  // keep idle panes fresh and the connection alive
-  const tick = setInterval(() => slot.frame && send(slot.frame), 10_000);
-  req.on('close', () => {
-    clearInterval(tick);
-    slot.off('frame', send);
-  });
-});
-
+// The latest picture from one browser. The event stream says when there is a new one.
 app.get('/frame/:index', (req, res) => {
   const slot = slots[Number(req.params.index)];
   if (!slot || !slot.frame) return res.status(404).end();
-  res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' }).end(slot.frame);
+  res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Frame': String(slot.n) }).end(slot.frame);
 });
 
 await startBrowsers();
