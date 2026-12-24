@@ -112,13 +112,15 @@ export function log(role, kind, text, taskId = null) {
 
 // ---- telemetry: real counters, kept across restarts ----
 db.stats = { tokensIn: 0, tokensOut: 0, tokensCached: 0, tools: 0, pages: 0, requests: 0, ...(db.stats || {}) };
+// Token use and model stay in the data file; the site never receives them.
+export const publicStats = () => ({ pages: db.stats.pages, requests: db.stats.requests, tools: db.stats.tools });
 let statsTimer = null;
 export function bump(key, n = 1) {
   db.stats[key] += n;
   if (statsTimer) return;
   statsTimer = setTimeout(() => {
     statsTimer = null;
-    emit('stats', db.stats);
+    emit('stats', publicStats());
     save();
   }, 300);
 }
@@ -188,8 +190,6 @@ export function taskSummary(t) {
   return {
     id: t.id,
     seq: t.seq,
-    model: t.model,
-    tokens: t.tokens || 0,
     pages: t.pages || 0,
     lessons: t.lessons || 0,
     source: t.source,
@@ -202,6 +202,6 @@ export function taskSummary(t) {
     repo: t.repo || null,
     fork: t.fork || null,
     error: t.error || null,
-    agents: t.agents || {},
+    agents: Object.fromEntries(Object.entries(t.agents || {}).map(([id, a]) => [id, { status: a.status, note: a.note }])),
   };
 }

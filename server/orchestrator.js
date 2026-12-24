@@ -29,9 +29,10 @@ export const ROLES = [
 const ROLE = Object.fromEntries(ROLES.map((r) => [r.id, r]));
 
 export const agents = Object.fromEntries(ROLES.map((r) => [r.id, { status: 'idle', action: '', taskId: null, tokens: 0, context: 0, tools: 0 }]));
+export const publicAgent = ({ status, action, taskId }) => ({ status, action, taskId });
 function setAgent(id, patch) {
   Object.assign(agents[id], patch);
-  emit('agent', { id, ...agents[id] });
+  emit('agent', { id, ...publicAgent(agents[id]) });
 }
 
 // Model output is streamed to the dashboard in small batches as it is written.
@@ -161,7 +162,6 @@ async function runRole(task, roleId) {
         bump('tokensCached', u.cache_read_input_tokens || 0);
         task.tokens += input + output;
         task.agents[roleId].tokens = (task.agents[roleId].tokens || 0) + input + output;
-        emit('task', taskSummary(task));
         setAgent(roleId, { tokens: agents[roleId].tokens + input + output, context: input + output });
       },
       onLog: (kind, text) => {

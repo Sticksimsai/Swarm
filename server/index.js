@@ -2,11 +2,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { db, bus, recentLog, taskSummary, loadRun, runDir, lessonCount, KINDS } from './store.js';
+import { db, bus, recentLog, taskSummary, loadRun, runDir, lessonCount, publicStats, KINDS } from './store.js';
 import { slots, startBrowsers, stopBrowsers, browserError } from './browsers.js';
 import * as browsers from './browsers.js';
-import { MODEL, MODELS, live, mock } from './agent.js';
-import { ROLES, agents, config, enqueue, startQueue, runsToday } from './orchestrator.js';
+import { MODEL, live, mock } from './agent.js';
+import { ROLES, agents, publicAgent, config, enqueue, startQueue, runsToday } from './orchestrator.js';
 import { forkEnabled } from './github.js';
 import { startListener, xListening, xReplyEnabled, xSearchEnabled, xHandle } from './x.js';
 
@@ -18,7 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '20kb' }));
-app.use(express.static(path.join(here, '..', 'public'), { maxAge: '5m' }));
+app.use(express.static(path.join(here, '..', 'public'), { maxAge: 0, setHeaders: (res, file) => { if (file.endsWith('.woff2')) res.set('Cache-Control', 'public, max-age=31536000'); } }));
 
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
@@ -26,8 +26,6 @@ function snapshot() {
   return {
     config: {
       mode: mock ? 'test' : live ? 'live' : 'no-key',
-      model: MODEL,
-      models: MODELS,
       browsers: slots.length,
       browserError: browsers.browserError,
       xListening,
@@ -42,10 +40,10 @@ function snapshot() {
       summonAvailable: OPEN_SUMMON || !!ADMIN_KEY,
     },
     roles: ROLES.map((r) => ({ id: r.id, name: r.name, job: r.job })),
-    agents,
+    agents: Object.fromEntries(Object.entries(agents).map(([id, a]) => [id, publicAgent(a)])),
     slots: slots.map((s) => s.meta()),
     tasks: db.tasks.map(taskSummary),
-    stats: db.stats,
+    stats: publicStats(),
     brainCount: lessonCount(),
     styleCount: db.styles.length,
     log: recentLog(),
@@ -58,6 +56,7 @@ app.get('/api/tasks/:id', (req, res) => {
   const t = db.tasks.find((x) => x.id === req.params.id);
   if (!t) return res.status(404).json({ error: 'Not found' });
   const detail = t.findings ? { findings: t.findings, dossier: t.dossier || null, styles: t.styles || [], recording: null } : loadRun(t.id);
+  for (const e of (detail.recording && detail.recording.events) || []) if (e[1] === 'agent') { delete e[2].tokens; delete e[2].context; }
   res.json({ ...taskSummary(t), note: t.note, context: t.context, repoLicence: t.repoLicence || null, ...detail });
 });
 

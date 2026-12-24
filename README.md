@@ -22,8 +22,9 @@ and adds what it learned, so later runs start with more.
 
 ## The site
 
-- **The map**: the name, set in dots. Each dot is a place for one swarm. Lit dots are real runs:
-  size is tokens used, shape is the model. Hover a lit dot to look inside, click to step in.
+- **The map**: the name, made of bees. Lit dots are real runs, named Swarm v1, v2 and so on in the
+  order they were summoned. Hover one to look inside, click to step in; the front page never says
+  what a swarm was about. Token use and model names are kept in the data file and never sent to the site.
 - **Inside a swarm**: live if it is running, otherwise played back from its recording. The hooks sit
   on real links, headings and buttons found in the page.
 - **What it has learned** (`#learned`): styles measured from pages (colours by area, typefaces,

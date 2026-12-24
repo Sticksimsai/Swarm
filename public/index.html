@@ -14,7 +14,6 @@
   <form id="summon" class="summon" autocomplete="off">
     <input id="target" name="target" aria-label="Target" placeholder="Paste a link or project name to summon a swarm" maxlength="500" required>
     <input id="note" name="note" aria-label="Twist" placeholder="Add a twist (optional)" maxlength="300">
-    <select id="model" name="model" aria-label="Model"></select>
     <input id="key" name="key" type="password" aria-label="Summon key" placeholder="Summon key" autocomplete="off">
     <button type="submit">Summon</button>
   </form>
@@ -28,12 +27,7 @@
   <div class="base">
     <dl class="counters" id="counters"></dl>
     <section class="latest" aria-label="Latest swarms"><h2>Latest swarms</h2><ol id="latest"></ol></section>
-    <section class="key" aria-label="How to read the dots">
-      <h2>Reading the dots</h2>
-      <p>One dot is one swarm. A bigger dot used more tokens.</p>
-      <ul id="shapes"></ul>
-      <a class="go" href="#learned">See what it has learned</a>
-    </section>
+    <a class="go" href="#learned">See what they have learned</a>
   </div>
 </main>
 
@@ -53,10 +47,10 @@
   <div class="minds" id="minds"></div>
 </section>
 
-<section class="learned" id="learned" aria-label="What the swarm has learned" hidden>
+<section class="learned" id="learned" aria-label="What the swarms have learned" hidden>
   <div class="lhead">
     <a href="#">All swarms</a>
-    <h1>What the swarm has learned</h1>
+    <h1>What the swarms have learned</h1>
     <button id="download" type="button">Download the dataset</button>
   </div>
   <p class="lintro">Styles are measured from the pages the browsers open. Lessons are written after each run, and later swarms read them before they start.</p>

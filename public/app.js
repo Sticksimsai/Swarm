@@ -10,20 +10,13 @@ const el = (tag, cls, text) => {
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const TOUCH = matchMedia('(hover: none)').matches;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const compact = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString('en'));
+const compact = (n) => (n >= 1e4 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString('en'));
 const short = (t) => t.replace(/^https?:\/\/(www\.)?/, '').replace(/\?.*$/, '').replace(/\/$/, '');
-const modelName = (m) => { const p = String(m || '').replace(/^claude-/, '').match(/^([a-z]+)-(.+)$/); return p ? p[1][0].toUpperCase() + p[1].slice(1) + ' ' + p[2].replace(/-/g, '.') : m || 'unknown model'; };
 const S = { config: {}, roles: [], agents: {}, slots: [], tasks: [], stats: {}, brainCount: 0, styleCount: 0, log: [] };
-const name = (t) => (/^https?:\/\/(x|twitter)\.com\/([^/]+)\/status/.exec(t.target) || [])[2] ? '@' + /com\/([^/]+)/.exec(t.target)[1] + ' on X' : short(t.target);
-const say = (t) => `${name(t)}, ${t.status === 'queued' ? 'queued' : compact(t.tokens) + ' tokens'}, ${modelName(t.model)}`;
-
-// ---------- shapes: which model a swarm ran on ----------
-const shapeOf = (m) => (/opus|fable/.test(m) ? 'ring' : /haiku/.test(m) ? 'square' : 'disc');
-const SHAPE_SVG = {
-  disc: '<circle cx="5.5" cy="5.5" r="5" fill="#fff"/>',
-  ring: '<circle cx="5.5" cy="5.5" r="4.4" fill="none" stroke="#fff" stroke-width="2"/>',
-  square: '<rect x="1" y="1" width="9" height="9" fill="#fff"/>',
-};
+// Swarms go by their own names outside. What one is about only shows once you are in it.
+const name = (t) => `Swarm v${t.seq + 1}`;
+const about = (t) => { const m = /^https?:\/\/(?:x|twitter)\.com\/([^/]+)\/status/.exec(t.target); return m ? `@${m[1]} on X` : short(t.target); };
+const STATUS = { done: 'finished', running: 'working', queued: 'queued', failed: 'stopped' };
 
 // ---------- header ----------
 function notice(text) {
@@ -32,25 +25,18 @@ function notice(text) {
 }
 function renderTop() {
   const c = S.config;
-  const sel = $('model');
-  if (sel.options.length !== c.models.length) {
-    sel.replaceChildren(...c.models.map((m) => { const o = el('option', '', modelName(m)); o.value = m; return o; }));
-    sel.value = c.model;
-    $('shapes').replaceChildren(...c.models.map((m) => { const li = el('li'); li.innerHTML = `<svg viewBox="0 0 11 11" aria-hidden="true">${SHAPE_SVG[shapeOf(m)]}</svg>`; li.append(modelName(m)); return li; }));
-  }
   $('key').disabled = !c.summonNeedsKey;
   $('summon').querySelector('button').disabled = !c.summonAvailable;
   if (c.browserError) notice('Browsers are offline: ' + c.browserError);
   else if (c.mode === 'no-key') notice('Add ANTHROPIC_API_KEY to start the agents. Summons queue up until then.');
-  else if (c.mode === 'test') notice('Test model: browsers and pipeline are real, the text and token counts are scripted.');
+  else if (c.mode === 'test') notice('Test model: browsers and pipeline are real, the text is scripted.');
   else if (!c.summonAvailable) notice('Set ADMIN_KEY to summon from this page.');
   else notice('');
 }
 const COUNTERS = [
   ['swarms', () => S.tasks.filter((t) => t.status !== 'queued').length],
-  ['tokens', () => (S.stats.tokensIn || 0) + (S.stats.tokensOut || 0)],
   ['pages read', () => S.stats.pages || 0],
-  ['requests', () => S.stats.requests || 0],
+  ['steps taken', () => S.stats.tools || 0],
   ['lessons', () => S.brainCount],
   ['styles measured', () => S.styleCount],
 ].map(([label, get]) => {
@@ -70,13 +56,13 @@ function tickCounters() {
 }
 function renderTasks() {
   const rank = { running: 0, queued: 1 };
-  const list = [...S.tasks].sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || b.seq - a.seq).slice(0, 4);
+  const list = [...S.tasks].sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || b.seq - a.seq).slice(0, 3);
   $('latest').replaceChildren(...(list.length ? list : [null]).map((t) => {
     const li = el('li', t ? '' : 'none', t ? null : 'None yet. Summon one above and it takes the first dot.');
     if (!t) return li;
     const a = el('a');
     a.href = '#run-' + t.id;
-    a.append(el('span', '', name(t)), el('span', '', t.status === 'done' ? `${compact(t.tokens)} tokens` : t.status));
+    a.append(el('span', '', name(t)), el('span', '', STATUS[t.status]));
     li.append(a);
     return li;
   }));
@@ -128,36 +114,42 @@ function md(src) {
 // ---------- the map ----------
 const map = $('map');
 const m2 = map.getContext('2d');
-const M = { w: 0, h: 0, dpr: 1, seats: [], order: [], box: null, k: 1, goal: 1, fx: 0, fy: 0, mx: -999, my: -999, hot: null };
+const M = { w: 0, h: 0, dpr: 1, seats: [], box: null, k: 1, goal: 1, fx: 0, fy: 0, mx: -999, my: -999, hot: null };
 
-// The name as a dot grid. Seats are handed out in a fixed shuffled order, so a run keeps its dot.
+// The name as a tight crowd of bees. Seats are handed out in a fixed order, so a swarm keeps its spot.
+const BEES = innerWidth < 860 ? 2400 : 6200;
 function makeSeats(need) {
   const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   c.canvas.width = 1200;
-  c.canvas.height = 300;
-  c.font = '800 300px Geist, sans-serif';
-  c.font = `800 ${(300 * 1180) / c.measureText('SWARM').width}px Geist, sans-serif`;
+  c.canvas.height = 320;
+  c.font = '900 300px Geist, sans-serif';
+  c.font = `900 ${(300 * 1180) / c.measureText('SWARM').width}px Geist, sans-serif`;
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillText('SWARM', 600, 160);
-  const px = c.getImageData(0, 0, 1200, 300).data;
-  const grid = (step) => {
-    const out = [];
-    let row = 0;
-    for (let y = step / 2; y < 300; y += step * 0.866, row++) for (let x = step / 2 + (row % 2 ? step / 2 : 0); x < 1200; x += step) if (px[((y | 0) * 1200 + (x | 0)) * 4 + 3] > 128) out.push([x, y]);
-    return out;
-  };
-  let lo = 2, hi = 20;
-  for (let i = 0; i < 14; i++) { const mid = (lo + hi) / 2; if (grid(mid).length >= need) lo = mid; else hi = mid; }
-  const pts = grid(lo);
-  const ys = pts.map((p) => p[1]);
-  const top = Math.min(...ys), height = Math.max(...ys) - top;
+  c.fillText('SWARM', 600, 170);
+  const px = c.getImageData(0, 0, 1200, 320).data;
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = pts.length - 1; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [pts[i], pts[j]] = [pts[j], pts[i]]; }
+  const pts = [];
+  // spread evenly but never in rows: of a few random spots, keep the one furthest from the rest
+  const cell = 9, buckets = new Map();
+  const near = (x, y) => { let d = 1e9; for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const q of buckets.get(((x / cell) | 0) + i + ',' + (((y / cell) | 0) + j)) || []) d = Math.min(d, (q[0] - x) ** 2 + (q[1] - y) ** 2); return d; };
+  while (pts.length < need) {
+    let best = null, bd = -1;
+    for (let k = 0; k < 6; k++) {
+      let x, y;
+      do { x = rnd() * 1200; y = rnd() * 320; } while (px[((y | 0) * 1200 + (x | 0)) * 4 + 3] < 128);
+      const d = near(x, y);
+      if (d > bd) { bd = d; best = [x, y]; }
+    }
+    pts.push(best);
+    const key = ((best[0] / cell) | 0) + ',' + ((best[1] / cell) | 0);
+    buckets.set(key, [...(buckets.get(key) || []), best]);
+  }
+  const ys = pts.map((p) => p[1]);
+  const top = Math.min(...ys), height = Math.max(...ys) - top;
   M.aspect = 1200 / height;
-  M.step = lo / 1200;
-  M.seats = pts.map(([x, y]) => ({ nx: x / 1200, ny: (y - top) / height, x: Math.random() * innerWidth, y: Math.random() * innerHeight, vx: 0, vy: 0, a: rnd() * 6.283 }));
+  M.seats = pts.map(([x, y]) => ({ nx: x / 1200, ny: (y - top) / height, x: Math.random() * innerWidth, y: Math.random() * innerHeight, vx: 0, vy: 0, a: rnd() * 6.283, s: 0.6 + rnd() * 0.8, out: 0, back: 0 }));
 }
 function layoutMap() {
   const r = map.getBoundingClientRect();
@@ -167,18 +159,12 @@ function layoutMap() {
   M.dpr = Math.min(2, devicePixelRatio || 1);
   map.width = M.w * M.dpr;
   map.height = M.h * M.dpr;
-  const free = M.w > 860 ? M.h - 180 : M.h; // the band along the bottom
-  const w = Math.min(M.w * 0.92, free * 0.8 * M.aspect);
+  const free = M.w > 860 ? M.h - 140 : M.h; // the band along the bottom
+  const w = Math.min(M.w * 0.86, free * 0.62 * M.aspect);
   M.box = { x: (M.w - w) / 2, y: (free - w / M.aspect) / 2, w, h: w / M.aspect };
 }
 const seatOf = (t) => M.seats[t.seq % M.seats.length];
-// Sizes run from small to large by tokens. As the map fills, the largest shrink until neighbours fit.
-const radiusOf = (t) => {
-  const gap = M.step * M.box.w;
-  const crowd = Math.min(1, S.tasks.length / 200);
-  const size = clamp(Math.log10(Math.max(1, (t.tokens || 0) / 20000)) / 2, 0, 1); // 20k to 2M
-  return Math.max(2.2, gap * (0.3 + size * (1.05 * (1 - crowd) + 0.19 * crowd)));
-};
+const radiusOf = () => clamp(M.box.w / 230, 3.4, 5.6);
 
 function drawMap(now) {
   const t = now / 1000;
@@ -186,66 +172,89 @@ function drawMap(now) {
   if (view.state === 'open' && M.k > 8) return; // covered
   m2.setTransform(M.dpr, 0, 0, M.dpr, 0, 0);
   m2.clearRect(0, 0, M.w, M.h);
-  const gap = M.step * M.box.w;
   const k = M.k;
   const X = (x) => M.fx + (x - M.fx) * k;
   const Y = (y) => M.fy + (y - M.fy) * k;
   const taken = new Set(S.tasks.map((r) => r.seq % M.seats.length));
-  const r0 = Math.max(0.75, gap * 0.17) * Math.min(k, 4);
-  const reach = 95;
+  const cx = M.box.x + M.box.w / 2, cy = M.box.y + M.box.h / 2;
+  const roomX = M.w * 0.49, roomY = Math.max(M.box.h * 0.8, Math.min(cy - 14, M.box.h * 1.15));
+  const reach = 90;
   const shades = [[], [], []];
   M.seats.forEach((p, i) => {
     const hx = M.box.x + p.nx * M.box.w, hy = M.box.y + p.ny * M.box.h;
+    const lit = taken.has(i);
+    let tx = hx, ty = hy, pull = 0.045, drag = 0.82;
+    if (!STILL && !lit) {
+      // now and then a bee leaves its letter, flies a loop round the name and comes home
+      if (t > p.back && t > p.out) {
+        const away = M.flown || Math.random() > 0.07; // some are already out when you arrive
+        p.out = away ? t + 5 + Math.random() * 200 : t;
+        p.back = p.out + 5 + Math.random() * 9;
+      }
+      if (t > p.out && t < p.back) {
+        const q = p.a + (t - p.out) * p.s * 0.75;
+        tx = cx + (Math.cos(q) * 0.82 + Math.cos(q * 2.3 + p.a) * 0.2) * roomX;
+        ty = cy + (Math.sin(q * 1.4 + p.nx * 5) * 0.75 + Math.sin(q * 3.1) * 0.2) * roomY;
+        pull = 0.0035;
+        drag = 0.95;
+        p.vx += Math.cos(t * 9 * p.s + p.a * 7) * 0.22; // the wobble of flight
+        p.vy += Math.sin(t * 11 * p.s + p.a * 3) * 0.22;
+      } else {
+        const buzz = M.box.w / 760;
+        tx += (Math.sin(t * 5.2 * p.s + p.a * 9) + Math.sin(t * 2.1 + p.a * 4)) * buzz * 0.6;
+        ty += (Math.cos(t * 4.7 * p.s + p.a * 5) + Math.cos(t * 1.7 + p.a * 8)) * buzz * 0.6;
+      }
+      const dx = p.x - M.mx, dy = p.y - M.my, d2 = dx * dx + dy * dy;
+      if (k < 1.2 && d2 < reach * reach) { const d = Math.sqrt(d2) + 1; const f = (1 - d / reach) * 1.5; p.vx += (dx / d) * f; p.vy += (dy / d) * f; }
+    }
     if (STILL) { p.x = hx; p.y = hy; } else {
-      p.vx = (p.vx + (hx - p.x) * 0.03) * 0.84;
-      p.vy = (p.vy + (hy - p.y) * 0.03) * 0.84;
-      const dx = hx - M.mx, dy = hy - M.my, d2 = dx * dx + dy * dy;
-      if (k < 1.2 && d2 < reach * reach && !taken.has(i)) { const f = (1 - Math.sqrt(d2) / reach) * 1.1 / (Math.sqrt(d2) + 1); p.vx += dx * f; p.vy += dy * f; }
+      p.vx = (p.vx + (tx - p.x) * pull) * drag;
+      p.vy = (p.vy + (ty - p.y) * pull) * drag;
       p.x += p.vx;
       p.y += p.vy;
     }
-    if (taken.has(i)) return;
-    const wave = Math.sin(p.nx * 9 - t * 0.9 + p.ny * 2) + Math.sin(p.a + t * 0.6) * 0.6;
-    shades[wave > 0.75 ? 2 : wave > -0.4 ? 1 : 0].push(p);
+    if (!lit) shades[(i * 7) % 10 < 5 ? 2 : (i * 7) % 10 < 8 ? 1 : 0].push(p);
   });
-  ['#5a5a5a', '#8a8a8a', '#c8c8c8'].forEach((c, s) => {
+  M.flown = true;
+  const size = clamp(M.box.w / 490, 0.95, 3) * Math.min(k, 4);
+  ['#7d7d7d', '#b9b9b9', '#ffffff'].forEach((c, s) => {
     m2.fillStyle = c;
-    m2.beginPath();
-    for (const p of shades[s]) { const x = X(p.x), y = Y(p.y); if (x > -9 && y > -9 && x < M.w + 9 && y < M.h + 9) { m2.moveTo(x + r0, y); m2.arc(x, y, r0, 0, 6.283); } }
-    m2.fill();
+    const w = size * (0.8 + s * 0.12);
+    for (const p of shades[s]) {
+      const x = X(p.x), y = Y(p.y);
+      if (x < -9 || y < -9 || x > M.w + 9 || y > M.h + 9) continue;
+      if (k > 1.6) { m2.beginPath(); m2.arc(x, y, w * 0.6, 0, 6.283); m2.fill(); } else m2.fillRect(x - w / 2, y - w / 2, w, w);
+    }
   });
   m2.fillStyle = m2.strokeStyle = '#fff';
   for (const r of S.tasks) {
     const p = seatOf(r);
     const x = X(p.x), y = Y(p.y);
     let R = radiusOf(r) * Math.min(k, 3);
-    m2.globalCompositeOperation = 'destination-out';
-    m2.beginPath(); m2.arc(x, y, R + 3, 0, 6.283); m2.fill();
-    m2.globalCompositeOperation = 'source-over';
+    m2.fillStyle = '#000';
+    m2.beginPath(); m2.arc(x, y, R + 4, 0, 6.283); m2.fill();
+    m2.fillStyle = '#fff';
     if (r.status === 'running') {
-      R *= 1 + 0.12 * Math.sin(t * 6);
-      for (let j = 0; j < 3; j++) { const q = (t * 0.45 + j / 3) % 1; m2.globalAlpha = (1 - q) * 0.8; m2.lineWidth = 1; m2.beginPath(); m2.arc(x, y, R + 4 + q * 44, 0, 6.283); m2.stroke(); }
+      R *= 1 + 0.14 * Math.sin(t * 6);
+      for (let j = 0; j < 3; j++) { const q = (t * 0.45 + j / 3) % 1; m2.globalAlpha = (1 - q) * 0.9; m2.lineWidth = 1; m2.beginPath(); m2.arc(x, y, R + 4 + q * 44, 0, 6.283); m2.stroke(); }
       m2.globalAlpha = 1;
     }
-    if (r.status === 'failed' || r.status === 'queued') { m2.lineWidth = 1; m2.setLineDash([2, 2]); m2.beginPath(); m2.arc(x, y, R, 0, 6.283); m2.stroke(); m2.setLineDash([]); continue; }
-    const shape = shapeOf(r.model);
-    if (shape === 'square') m2.fillRect(x - R * 0.88, y - R * 0.88, R * 1.76, R * 1.76);
-    else if (shape === 'ring') { m2.lineWidth = Math.max(1.6, R * 0.42); m2.beginPath(); m2.arc(x, y, R - m2.lineWidth / 2, 0, 6.283); m2.stroke(); }
-    else { m2.beginPath(); m2.arc(x, y, R, 0, 6.283); m2.fill(); }
+    m2.beginPath(); m2.arc(x, y, R, 0, 6.283);
+    if (r.status === 'failed' || r.status === 'queued') { m2.lineWidth = 1.2; m2.stroke(); } else m2.fill();
   }
   // name the newest swarm, so there is always one to aim for
   const last = S.tasks.reduce((a, b) => (!a || b.seq > a.seq ? b : a), null);
   if (last && k < 1.05 && !M.hot && M.w > 860) {
     const p = seatOf(last), R = radiusOf(last);
     const up = p.y < M.box.y + M.box.h / 2;
-    const y1 = up ? M.box.y - 20 : M.box.y + M.box.h + 22;
+    const y1 = up ? M.box.y - 26 : M.box.y + M.box.h + 28;
     const right = p.x < M.w / 2;
     m2.lineWidth = 1;
     m2.beginPath(); m2.moveTo(p.x, p.y + (up ? -R - 3 : R + 3)); m2.lineTo(p.x, y1); m2.lineTo(p.x + (right ? 14 : -14), y1); m2.stroke();
     m2.font = '500 12.5px "Geist Mono", monospace';
     m2.textAlign = right ? 'left' : 'right';
     m2.textBaseline = 'middle';
-    m2.fillText((last.status === 'running' ? 'Working now: ' : 'Newest: ') + say(last), p.x + (right ? 20 : -20), y1);
+    m2.fillText(name(last) + (last.status === 'running' ? ', working now' : ''), p.x + (right ? 20 : -20), y1);
   }
 }
 function nearest(x, y) {
@@ -266,12 +275,10 @@ map.addEventListener('pointermove', (e) => {
     if (hit) intent = setTimeout(() => dive(hit.id, 'peek'), 260);
   }
   map.classList.toggle('hot', !!hit);
-  const near = hit ? null : M.seats.find((p) => Math.hypot(p.x - M.mx, p.y - M.my) < 7);
   const tip = $('tip');
-  tip.hidden = !hit && !near;
+  tip.hidden = !hit;
   if (tip.hidden) return;
-  tip.className = 'tip' + (hit ? '' : ' free');
-  tip.textContent = hit ? say(hit) : 'A free dot, waiting for its swarm';
+  tip.textContent = name(hit);
   const flip = M.mx > M.w - 340;
   tip.style.transform = `translate(${flip ? M.mx - tip.offsetWidth - 14 : M.mx + 14}px, ${M.my + 16}px)`;
 });
@@ -320,7 +327,7 @@ inside.addEventListener('click', () => { if (view.state === 'peek') location.has
 async function loadView(t) {
   const token = ++view.token;
   Object.assign(view, { id: t.id, live: t.status === 'running', agents: {}, slots: [] });
-  for (const r of S.roles) view.agents[r.id] = view.live ? { ...S.agents[r.id] } : { status: 'waiting', tokens: 0, tools: 0 };
+  for (const r of S.roles) view.agents[r.id] = view.live ? { ...S.agents[r.id] } : { status: 'waiting' };
   $('now').textContent = '';
   heading(t);
   renderMinds();
@@ -338,7 +345,7 @@ async function loadView(t) {
   const d = await fetch('/api/tasks/' + t.id).then((r) => r.json()).catch(() => null);
   if (token !== view.token) return;
   if (!d || !d.recording || !d.recording.events.length) {
-    for (const r of S.roles) view.agents[r.id] = { tokens: 0, tools: 0, ...(t.agents[r.id] || { status: 'skipped' }) };
+    for (const r of S.roles) view.agents[r.id] = { ...(t.agents[r.id] || { status: 'skipped' }) };
     S.roles.forEach((r) => {
       updateMind(r.id);
       const text = d && (d.findings[r.id] || (t.agents[r.id] || {}).note);
@@ -353,7 +360,7 @@ async function loadView(t) {
 }
 function heading(t) {
   $('vTitle').textContent = name(t);
-  $('vFacts').textContent = [view.live ? 'live' : t.status, modelName(t.model), `${compact(t.tokens)} tokens`, t.pages ? `${t.pages} pages` : '', t.lessons ? `${t.lessons} lessons` : '', t.repo || ''].filter(Boolean).join(', ');
+  $('vFacts').textContent = [about(t), view.live ? 'live' : STATUS[t.status], t.pages ? `${t.pages} pages read` : '', t.lessons ? `${t.lessons} lessons learned` : '', t.repo || ''].filter(Boolean).join(', ');
   $('vDossier').href = '#dossier-' + t.id;
   $('vDossier').hidden = t.status === 'queued';
 }
@@ -384,7 +391,7 @@ async function play(t, recording, token) {
     }
     await sleep(6000);
     if (token !== view.token) return;
-    for (const r of S.roles) view.agents[r.id] = { status: 'waiting', tokens: 0, tools: 0 };
+    for (const r of S.roles) view.agents[r.id] = { status: 'waiting' };
     renderMinds();
   }
 }
@@ -487,7 +494,7 @@ function updateMind(id) {
   if (!m || !a) return;
   m.box.className = 'mind ' + a.status;
   m.status.textContent = a.status;
-  m.job.textContent = a.tokens ? `${compact(a.tokens)} tokens${a.tools ? `, ${a.tools} ${a.tools === 1 ? 'tool' : 'tools'}` : ''}` : m.role.job;
+  m.job.textContent = m.role.job;
 }
 function put(id, kind, text) {
   const m = minds[id];
@@ -703,13 +710,13 @@ async function showDossier(id) {
   body.replaceChildren();
   document.querySelector('.close').href = '#run-' + id;
   if (!t) { $('dTitle').textContent = 'That run was not found'; return; }
-  $('dTitle').textContent = name(t);
+  $('dTitle').textContent = `${name(t)}: ${about(t)}`;
   const add = (text, href) => {
     const li = el('li');
     if (href) { const a = el('a', null, text); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; li.append(a); } else li.textContent = text;
     meta.append(li);
   };
-  add(`${t.status}, ${modelName(t.model)}, ${compact(t.tokens)} tokens`);
+  add(STATUS[t.status]);
   if (t.summoner) add('summoned by ' + t.summoner);
   if (t.repo) add(`${t.repo}${t.repoLicence ? ` (${t.repoLicence})` : ''}`, 'https://github.com/' + t.repo);
   if (t.fork) add('fork: ' + t.fork, 'https://github.com/' + t.fork);
@@ -823,7 +830,7 @@ $('summon').addEventListener('submit', async (e) => {
     const res = await fetch('/api/summon', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-admin-key': key },
-      body: JSON.stringify({ target: $('target').value, note: $('note').value, model: $('model').value }),
+      body: JSON.stringify({ target: $('target').value, note: $('note').value}),
     });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) return notice(j.error || 'The summon was not accepted. Try again.');
@@ -870,7 +877,7 @@ async function load() {
   if (booted) return;
   booted = true;
   await Promise.race([document.fonts.load('800 100px Geist'), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
-  makeSeats(Math.max(1600, Math.ceil(S.tasks.length * 1.1)));
+  makeSeats(BEES);
   layoutMap();
   new ResizeObserver(layoutMap).observe(map);
   new ResizeObserver(() => { layoutSwarm(); regroup(); }).observe($('stage'));

@@ -54,8 +54,12 @@ try {
   check('dossier written', !!t.dossier);
   check('reader/forker skipped without repo', t.agents.reader.status === 'skipped' && t.agents.forker.status === 'skipped');
   check('brain grew', done.brainCount >= 2, String(done.brainCount));
-  check('telemetry counted', done.stats.pages >= 9 && done.stats.tokensIn > 0 && done.stats.tools >= 9, JSON.stringify(done.stats));
-  check('run keeps its own totals', t.tokens > 0 && t.pages >= 9 && t.model === 'claude-sonnet-5-6', `${t.tokens} tokens, ${t.pages} pages`);
+  check('telemetry counted', done.stats.pages >= 9 && done.stats.tools >= 9, JSON.stringify(done.stats));
+  const everything = JSON.stringify([done, t]) + (await (await fetch(base + '/app.js')).text()) + (await (await fetch(base + '/')).text());
+  check('no token use or model names reach the site', !/token(s|sIn|sOut)"|claude-|sonnet|haiku|opus/i.test(everything), (/.{30}(?:token(?:s|sIn|sOut)"|claude-|sonnet|haiku|opus).{20}/i.exec(everything) || [''])[0]);
+  await sleep(700);
+  const kept = JSON.parse(fs.readFileSync(env.DATA_DIR + '/swarm.json', 'utf8')).tasks[0];
+  check('usage still kept privately', kept.tokens > 0 && kept.model === 'claude-sonnet-5-6' && kept.pages >= 9);
   const pics = t.recording.events.filter((e) => e[1] === 'browser' && e[2].shot != null);
   check('run recorded', pics.length >= 9 && t.recording.events.length > 40, `${pics.length} pictures, ${t.recording.events.length} events`);
   check('recorded picture served', (await fetch(`${base}/runs/${t.id}/${pics[0][2].shot}.jpg`)).headers.get('content-type') === 'image/jpeg');
@@ -69,6 +73,8 @@ try {
   await page.click('#back');
   await sleep(1500);
   await page.screenshot({ path: '/tmp/map-one.png' });
+  const front = await page.evaluate(() => document.getElementById('home').innerText);
+  check('the front page names swarms without saying what they are', /Swarm v1/.test(front) && !/localhost|4010/.test(front));
   // hover the lit dot: it should open, play back, and close again when the pointer leaves
   const dot = await page.evaluate(() => { const q = seatOf(S.tasks[0]); const r = map.getBoundingClientRect(); return { x: q.x + r.left, y: q.y + r.top }; });
   await page.mouse.move(dot.x + 60, dot.y + 60);
