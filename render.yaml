@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: swarm
+    runtime: docker
+    plan: standard        # three live Chromium pages need about 2 GB; starter (512 MB) will run out
+    healthCheckPath: /healthz
+    disk:
+      name: swarm-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ADMIN_KEY
+        generateValue: true
+      - key: SWARM_MODEL
+        value: claude-sonnet-5-6
+      - key: BROWSERS
+        value: "3"
+      - key: MAX_TASKS_PER_DAY
+        value: "24"
+      - key: SCOUT
+        value: "0"
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: FORK_ENABLED
+        value: "0"
+      - key: X_BEARER_TOKEN
+        sync: false
+      - key: X_HANDLE
+        sync: false
