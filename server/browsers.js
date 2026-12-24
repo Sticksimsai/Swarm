@@ -110,8 +110,25 @@ class Slot {
   // Where the readable elements sit on screen, as fractions of the viewport.
   // The dashboard hooks the swarm onto these.
   async scan() {
-    this.boxes = await this.page
-      .evaluate(({ width, height }) => {
+    // Measure, photograph, measure again: if anything moved in between, take both again.
+    let boxes = await this.measure();
+    let still = false;
+    for (let i = 0; i < 3 && !still; i++) {
+      if (!(await this.snap())) break;
+      const after = await this.measure();
+      still = JSON.stringify(after) === JSON.stringify(boxes);
+      boxes = after;
+    }
+    this.boxes = still ? boxes : []; // positions only ever go out with their own picture
+    this.scanned = true;
+    this.announce();
+  }
+
+  measure() {
+    return this.page
+      .evaluate(async ({ width, height }) => {
+        // let a scroll or a late change reach the screen first
+        await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, 400))]);
         const out = [];
         for (const n of document.querySelectorAll('a[href], button, input, h1, h2, h3')) {
           const r = n.getBoundingClientRect();
@@ -130,9 +147,6 @@ class Slot {
         return pick.map(({ menu, ...b }) => b);
       }, VIEW)
       .catch(() => []);
-    this.scanned = true;
-    if (!(await this.snap())) this.boxes = []; // positions only ever go out with their own picture
-    this.announce();
   }
 
   // Measure how the page looks: colours by the area they cover, typefaces and sizes by the
