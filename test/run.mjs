@@ -77,7 +77,7 @@ try {
   const lines = (await (await fetch(base + '/api/dataset', { headers: { 'x-admin-key': 'testkey' } })).text()).trim().split('\n').map(JSON.parse);
   check('dataset is one record per line', lines.length >= 6 && lines.every((l) => l.type));
 
-  await page.click('#back');
+  await page.click('#inside .bee');
   await sleep(1500);
   await page.screenshot({ path: '/tmp/map-one.png' });
   const front = await page.evaluate(() => document.getElementById('home').innerText);
@@ -103,6 +103,21 @@ try {
   check('every bee keeps moving', await page.evaluate((b) => S.roles.every((r, i) => Math.hypot(F.crew[r.id].x - b[i][0], F.crew[r.id].y - b[i][1]) > 1), before));
   check('click steps inside', await page.evaluate(() => view.state === 'open' && location.hash.startsWith('#run-')));
   await page.screenshot({ path: '/tmp/inside-playback.png' });
+  const shape = () => page.evaluate(() => { const p = pic.getBoundingClientRect(), d = desk.getBoundingClientRect(); return { ratio: p.width / p.height, natural: pic.naturalWidth / pic.naturalHeight, inside: p.left >= d.left && p.right <= d.right && p.top >= d.top && p.bottom <= d.bottom + 1 }; });
+  const fits = [];
+  for (const [width, height] of [[2223, 848], [1280, 1000], [1600, 950]]) { await page.setViewportSize({ width, height }); await sleep(700); if (width === 2223) await page.screenshot({ path: '/tmp/wide.png' }); fits.push(await shape()); }
+  check('the whole page shows, undistorted, at any window shape', fits.every((f) => f.inside && Math.abs(f.ratio - f.natural) < 0.02), JSON.stringify(fits.map((f) => f.ratio.toFixed(3))));
+  await page.setViewportSize({ width: 2223, height: 848 });
+  const shut = await page.evaluate(() => rail.offsetWidth);
+  await page.mouse.move(2200, 400);
+  await sleep(700);
+  await page.screenshot({ path: '/tmp/rail.png' });
+  check('active work slides out on hover', shut < 90 && (await page.evaluate(() => rail.offsetWidth)) > 400);
+  await page.mouse.move(700, 400);
+  await sleep(500);
+  check('and back in', (await page.evaluate(() => rail.offsetWidth)) < 90);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await sleep(400);
   await page.click('#vDossier');
   await sleep(700);
   await page.screenshot({ path: '/tmp/dossier.png' });
@@ -124,6 +139,9 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await sleep(1500);
   await page.screenshot({ path: '/tmp/mobile.png' });
+  await page.click('#latest a');
+  await sleep(5000);
+  await page.screenshot({ path: '/tmp/mobile-inside.png' });
   check('no sideways scroll on a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   check('no page errors', errors.length === 0, errors.join(' | '));
   await browser.close();

@@ -76,7 +76,7 @@ ul, ol, dl, dd, p { margin: 0; padding: 0; list-style: none; }
 
 /* ---- inside one swarm: scales up out of its dot ---- */
 .inside {
-  position: fixed; inset: var(--top, 54px) 0 0; z-index: 3; background: var(--k); display: flex; flex-direction: column;
+  position: fixed; inset: 0; z-index: 5; background: var(--k); display: flex; flex-direction: column;
   transform: scale(0.004); opacity: 0; pointer-events: none; will-change: transform;
   transition: transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.18s;
   outline: 1px solid var(--w);
@@ -84,51 +84,62 @@ ul, ol, dl, dd, p { margin: 0; padding: 0; list-style: none; }
 .inside.peek { transform: scale(0.74); opacity: 1; pointer-events: auto; cursor: zoom-in; }
 .inside.peek * { pointer-events: none; }
 .inside.open { transform: none; opacity: 1; pointer-events: auto; outline-color: transparent; }
-.strip { flex: none; display: flex; align-items: center; gap: 24px; height: 42px; padding: 0 24px; border-bottom: 1px solid var(--g3); }
+.strip { flex: none; display: flex; align-items: center; gap: 22px; height: 50px; padding-right: 24px; border-bottom: 1px solid var(--g3); }
+.strip .bee { align-self: stretch; }
 .strip p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#vTitle { font-size: 14px; font-weight: 500; flex: 0 1 auto; }
-#vFacts { color: var(--g2); flex: 1 1 0; }
-.strip a, .lhead a, .lhead button { flex: none; background: var(--k); color: var(--w); font: 500 12.5px var(--mono); border: 1px solid var(--g2); padding: 5px 12px; text-decoration: none; cursor: pointer; }
-.strip a:hover, .lhead a:hover, .lhead button:hover { background: var(--w); color: var(--k); border-color: var(--w); }
-.strip .tabs { display: flex; gap: 6px; flex: 0 1 auto; overflow-x: auto; }
-.tabs button { flex: none; background: var(--k); color: var(--g1); border: 1px solid var(--g3); font: 12.5px var(--mono); padding: 5px 10px; cursor: pointer; }
+#vTitle { font: 600 18px var(--sans); letter-spacing: -0.01em; flex: none; }
+#vFacts { color: var(--g1); flex: 1 1 0; }
+.act { flex: none; color: var(--w); font: 500 12.5px var(--mono); border: 1px solid var(--g2); padding: 6px 13px; text-decoration: none; }
+.act:hover { background: var(--w); color: var(--k); border-color: var(--w); }
+/* the browser: a whole window at the page's own proportions, sized to fit by script */
+.desk { --rail: 78px; position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.window { position: absolute; display: flex; flex-direction: column; border: 1px solid #4a4a4a; border-radius: 9px; overflow: hidden; background: #0c0c0c; transition: left 0.3s, width 0.3s, height 0.3s, top 0.3s; }
+.chrome { flex: none; display: flex; align-items: center; gap: 14px; height: 36px; padding: 0 14px; background: #161616; border-bottom: 1px solid #333; }
+#addr { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cfcfcf; }
+.tabs { display: flex; gap: 6px; }
+.tabs button { flex: none; background: none; color: var(--g1); border: 1px solid #3a3a3a; border-radius: 4px; font: 12px var(--mono); padding: 3px 9px; cursor: pointer; }
 .tabs button.busy { color: var(--w); }
 .tabs button[aria-pressed=true] { background: var(--w); color: var(--k); border-color: var(--w); }
-.address { flex: none; display: flex; justify-content: space-between; gap: 30px; height: 30px; align-items: center; padding: 0 24px; border-bottom: 1px solid var(--g3); }
-.address span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.address span + span { color: var(--g2); }
-/* the page itself, whole and in its own colours */
-.screen { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #0c0c0c; }
-.screen img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
+.screen { position: relative; flex: 1; min-height: 0; }
+.screen img { display: block; width: 100%; height: 100%; }
 .screen img:not([src]) { display: none; }
-#blank { position: absolute; inset: auto 0 18%; text-align: center; color: var(--g1); font: 16px/1.5 var(--sans); padding: 0 24px; }
+#blank { position: absolute; inset: auto 0 20%; text-align: center; color: var(--g1); font: 16px/1.5 var(--sans); padding: 0 24px; }
 #fly { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-/* one line per agent; the working one opens up to show what it is writing */
-.crew { flex: none; display: flex; height: 58px; border-top: 1px solid var(--g3); background: var(--k); }
-.crew button { flex: 1 1 0; text-align: left; background: none; color: var(--g2); border: 0; border-right: 1px solid var(--g3); font: 12.5px/1.45 var(--mono); padding: 0 12px; cursor: pointer; overflow: hidden; transition: flex-grow 0.35s; }
-.crew button:last-child { border-right: 0; }
-.crew button > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.crew b { font-weight: 600; }
-.crew .done { color: var(--g1); }
-.crew .done b { color: var(--w); }
-.crew .working { flex-grow: 3.4; background: var(--w); color: var(--k); }
-.crew button:hover:not(.working) { color: var(--w); }
-
-/* ---- minds: each agent's live output ---- */
-.minds { flex: none; height: 230px; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); border-top: 1px solid var(--g3); position: relative; background: var(--k); }
-.mind { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--g3); padding: 10px 12px 0; color: var(--g2); }
-.mind:last-child { border-right: 0; }
-.mind header { flex: none; display: flex; justify-content: space-between; gap: 8px; }
-.mind h2 { margin: 0; font: 600 14px/1.3 var(--mono); }
-.mind .job { flex: none; padding-bottom: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mind .out { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; font-size: 12px; line-height: 1.42; padding-bottom: 10px; }
-.mind .out p { overflow-wrap: anywhere; margin-top: 5px; flex: none; }
-.mind.done { color: var(--g1); }
-.mind.done h2, .mind.failed h2 { color: var(--w); }
-.mind.working { background: var(--w); color: var(--k); }
-.mind.working .out p:last-child::after { content: ''; display: inline-block; width: 7px; height: 13px; margin-left: 3px; vertical-align: -2px; background: var(--k); animation: caret 0.9s steps(1) infinite; }
-.mind .tool { border: 1px solid currentColor; padding: 2px 6px; }
-.mind .error { text-decoration: underline wavy; text-underline-offset: 3px; }
+/* active work: bees down the right edge, what each is doing slides out on hover */
+.rail { position: absolute; inset: 0 0 0 auto; width: var(--rail); overflow: hidden; background: var(--k); border-left: 1px solid var(--g3); display: flex; flex-direction: column; transition: width 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.rail:hover, .rail:focus-within, .rail.pinned { width: min(470px, 94vw); border-left-color: var(--w); }
+.rail header { flex: none; width: min(469px, 94vw); display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 62px; padding: 0 20px; border-bottom: 1px solid var(--g3); }
+.rail h2 { margin: 0; font: 600 17px/1.3 var(--sans); }
+.rail header p { color: var(--g2); max-width: 290px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pin { flex: none; background: none; color: var(--w); border: 1px solid var(--g2); font: 12px var(--mono); padding: 5px 10px; cursor: pointer; }
+#pin:hover, #pin[aria-pressed=true] { background: var(--w); color: var(--k); border-color: var(--w); }
+.rail header, .agent .say { opacity: 0; transition: opacity 0.2s; }
+.rail:hover header, .rail:focus-within header, .rail.pinned header, .rail:hover .say, .rail:focus-within .say, .rail.pinned .say { opacity: 1; }
+.agents { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.agent { flex: 1 1 0; min-height: 50px; display: grid; grid-template-columns: 77px min(391px, calc(94vw - 78px)); border-bottom: 1px solid var(--g3); color: var(--g2); text-align: left; background: none; border-width: 0 0 1px; padding: 0; font: 12.5px/1.5 var(--mono); cursor: pointer; overflow: hidden; transition: flex-grow 0.35s; }
+.agent:last-child { border-bottom: 0; }
+.agent .face { display: grid; place-content: center; justify-items: center; gap: 5px; font-weight: 600; font-size: 12px; line-height: 1; }
+.agent .face svg { width: 30px; height: auto; shape-rendering: crispEdges; }
+.agent .say { min-height: 0; padding: 10px 18px 10px 6px; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+.agent .who { flex: none; display: flex; justify-content: space-between; gap: 12px; }
+.agent .who b { font: 600 14.5px/1.4 var(--sans); }
+.agent .line { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent .out { display: none; }
+.agent.done { color: var(--g1); }
+.agent.done .face, .agent.done b { color: var(--w); }
+.agent.skipped { opacity: 0.55; }
+.agent.working { background: var(--w); color: var(--k); }
+.agent.working .face svg { animation: hover 0.7s steps(2) infinite; }
+@keyframes hover { 50% { transform: translateY(-5px); } }
+.agent:hover:not(.working) { background: #161616; }
+.rail:hover .wide, .rail:focus-within .wide, .rail.pinned .wide { flex-grow: 4.5; }
+.agent.wide .say { justify-content: flex-start; }
+.agent.wide .line { display: none; }
+.agent.wide .out { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+.out p { flex: none; margin-top: 6px; overflow-wrap: anywhere; }
+.out .tool { border: 1px solid currentColor; padding: 2px 7px; }
+.out .error { text-decoration: underline wavy; text-underline-offset: 3px; }
+.agent.working .out p:last-child::after { content: ''; display: inline-block; width: 7px; height: 13px; margin-left: 3px; vertical-align: -2px; background: var(--k); animation: caret 0.9s steps(1) infinite; }
 @keyframes caret { 50% { opacity: 0; } }
 
 /* ---- dossier: a white sheet pulled out of the machine ---- */
@@ -206,13 +217,8 @@ details .doc { font-size: 15px; padding: 6px 0 16px; }
 .spec dt { color: #5a5a5a; }
 
 @media (max-width: 1240px) {
-  .minds { grid-template-columns: repeat(8, 210px); overflow-x: auto; }
-  .crew { overflow-x: auto; }
-  .crew button { flex: 0 0 150px; }
-  .crew .working { flex: 1 0 320px; order: -1; }
   .base { gap: 32px; }
   .counters dd { font-size: 28px; }
-  #vFacts { display: none; }
 }
 @media (max-width: 860px) {
   body { overflow: auto; height: auto; min-height: 100%; }
@@ -226,12 +232,21 @@ details .doc { font-size: 15px; padding: 6px 0 16px; }
   .base > * + * { margin-top: 28px; }
   .counters { grid-template-columns: repeat(3, auto); }
   .latest a { padding: 11px 0; }
-  .inside { inset: 0; z-index: 5; }
-  .strip { flex-wrap: wrap; height: auto; padding: 10px 16px; gap: 8px 10px; }
-  .strip a { padding: 9px 11px; }
-  #vTitle { flex: 1 0 100%; order: -1; }
-  .address { padding: 0 16px; }
-  .address span + span { display: none; }
+  .inside { overflow-y: auto; }
+  .strip { flex-wrap: wrap; height: auto; padding: 0 12px 10px 0; gap: 8px 12px; }
+  .strip .bee { height: 50px; }
+  #vFacts { display: none; }
+  .act { padding: 9px 11px; margin-left: 12px; }
+  .act + .act { margin-left: 0; }
+  #vTitle { flex: 1 0 60%; }
+  .desk { flex: none; overflow: visible; }
+  .window { position: relative; left: 0 !important; top: 0 !important; width: 100% !important; border-radius: 0; border-inline: 0; transition: none; }
+  .rail, .rail:hover, .rail:focus-within, .rail.pinned { position: static; width: 100%; border: 0; }
+  .rail header { width: 100%; }
+  .rail header, .agent .say { opacity: 1; }
+  #pin { display: none; }
+  .agent { flex: none; width: 100%; grid-template-columns: 77px minmax(0, 1fr); min-height: 64px; }
+  .agent.wide .out { max-height: 260px; }
   .dhead, .dbody { padding-inline: 20px; }
   .dbar { flex-wrap: wrap; height: auto; }
   .dbar h1 { flex: 1; padding: 0 16px; }

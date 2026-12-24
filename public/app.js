@@ -194,7 +194,6 @@ function layoutMap() {
   const r = map.getBoundingClientRect();
   M.w = r.width;
   M.h = r.height;
-  if (innerWidth > 860) inside.style.setProperty('--top', `${r.top}px`); // starts right under the header and any notice
   M.dpr = Math.min(2, devicePixelRatio || 1);
   map.width = M.w * M.dpr;
   map.height = M.h * M.dpr;
@@ -341,8 +340,7 @@ function setOrigin(t) {
   const r = map.getBoundingClientRect();
   M.fx = M.box.x + p.nx * M.box.w;
   M.fy = M.box.y + p.ny * M.box.h;
-  const top = innerWidth > 860 ? r.top : 0;
-  inside.style.transformOrigin = `${r.left + M.fx}px ${r.top + M.fy - top}px`;
+  inside.style.transformOrigin = `${r.left + M.fx}px ${r.top + M.fy}px`;
 }
 function dive(id, state) {
   const t = S.tasks.find((x) => x.id === id);
@@ -515,44 +513,53 @@ function settle(index) {
 
 // ---------- minds ----------
 const minds = {};
+const FACE = document.querySelector('.top .bee svg');
 function renderMinds() {
-  $('minds').replaceChildren();
-  $('crew').replaceChildren();
-  for (const r of S.roles) {
-    const box = el('article', 'mind');
-    const head = el('header');
+  view.wide = null;
+  $('agents').replaceChildren(...S.roles.map((r) => {
+    const box = el('button');
+    box.type = 'button';
+    const face = el('span', 'face');
+    face.append(FACE.cloneNode(true), crewName(r.id).split('_')[0]);
+    const text = el('span', 'say');
+    const who = el('span', 'who');
     const status = el('span');
-    head.append(el('h2', null, crewName(r.id)), status);
-    const out = el('div', 'out');
-    box.append(head, el('p', 'job', `${r.name}. ${r.job}`), out);
-    $('minds').append(box);
-    const chip = el('button');
-    chip.type = 'button';
-    chip.title = 'Show or hide what every agent wrote';
-    const top = el('span');
-    top.append(el('b', null, crewName(r.id)), ' ' + r.name);
-    const line = el('span');
-    chip.append(top, line);
-    chip.onclick = () => { $('minds').hidden = !$('minds').hidden; };
-    $('crew').append(chip);
-    minds[r.id] = { box, status, out, chip, line, last: '', open: null, role: r };
-    updateMind(r.id);
-  }
+    who.append(el('b', null, `${crewName(r.id)}, ${r.name}`), status);
+    const line = el('span', 'line');
+    const out = el('span', 'out');
+    text.append(who, line, out);
+    box.append(face, text);
+    box.onclick = () => { view.wide = view.wide === r.id ? null : r.id; S.roles.forEach((x) => updateMind(x.id)); };
+    minds[r.id] = { box, status, out, line, last: '', open: null, role: r };
+    return box;
+  }));
+  S.roles.forEach((r) => updateMind(r.id));
 }
+// The working agents open up to show what they write; clicking another one opens that instead.
 function updateMind(id) {
   const m = minds[id];
   const a = view.agents[id];
   if (!m || !a) return;
-  m.box.className = 'mind ' + a.status;
-  m.chip.className = a.status;
+  m.box.className = `agent ${a.status}${(view.wide ? view.wide === id : a.status === 'working') ? ' wide' : ''}`;
+  m.box.setAttribute('aria-label', `${crewName(id)}, ${m.role.name}, ${a.status}`);
   m.status.textContent = a.status;
-  m.line.textContent = a.status === 'working' ? m.last.slice(-220) || 'starting' : a.status;
+  m.line.textContent = m.last || m.role.job;
 }
 function speak(id, text) {
-  const m = minds[id];
-  m.last = text;
-  if ((view.agents[id] || {}).status === 'working') { const n = Math.max(40, Math.floor(m.chip.clientWidth / 7.6) - 4); m.line.textContent = text.length > n ? '…' + text.slice(-n) : text; }
+  minds[id].last = text;
+  minds[id].line.textContent = text;
 }
+let pinned = false;
+function setPin(on) {
+  pinned = on;
+  $('rail').classList.toggle('pinned', on);
+  $('pin').setAttribute('aria-pressed', String(on));
+  $('pin').textContent = on ? 'Let it close' : 'Keep open';
+  try { localStorage.setItem('swarmRail', on ? '1' : ''); } catch { /* storage unavailable */ }
+  layoutFly();
+}
+$('pin').onclick = (e) => { setPin(!pinned); e.currentTarget.blur(); };
+
 function put(id, kind, text) {
   const m = minds[id];
   if (!m) return null;
@@ -583,15 +590,39 @@ function addLog(l) {
 // one real link, heading or button to the next; nobody ever sits still.
 const fly = $('fly');
 const g = fly.getContext('2d');
-const F = { w: 0, h: 0, crew: {}, workers: [] };
+const F = { w: 0, h: 0, crew: {}, workers: [], page: { x: 0, y: 0, w: 1, h: 1 } };
+const BAR = 38; // window bar and borders
+// Fit the whole browser window into the free space at the page's own proportions.
 function layoutFly() {
-  F.w = $('screen').offsetWidth;
-  F.h = $('screen').offsetHeight;
+  const desk = $('desk'), win = $('window'), pic = $('pic');
+  if (!desk.offsetWidth) return;
+  const ratio = pic.naturalWidth ? pic.naturalWidth / pic.naturalHeight : 16 / 9;
+  if (innerWidth > 860) {
+    const pad = desk.offsetWidth > 1300 ? 22 : 12;
+    const roomW = desk.offsetWidth - (pinned ? 470 : 78) - pad * 2;
+    const roomH = desk.offsetHeight - pad * 2 - BAR;
+    const w = Math.round(Math.min(roomW, roomH * ratio));
+    const h = Math.round(w / ratio);
+    const x = Math.round(pad + (roomW - w) / 2), y = Math.round(pad + (roomH - h) / 2);
+    Object.assign(win.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + BAR + 'px' });
+    F.page = { x: x + 1, y: y + BAR - 1, w: w - 2, h };
+    F.w = desk.offsetWidth - (pinned ? 470 : 78);
+    F.h = desk.offsetHeight;
+  } else {
+    const w = desk.offsetWidth, h = Math.round(w / ratio);
+    win.style.height = h + BAR + 'px';
+    F.page = { x: 0, y: BAR - 1, w, h };
+    F.w = w;
+    F.h = h + BAR;
+  }
   const d = Math.min(2, devicePixelRatio || 1);
+  fly.style.width = F.w + 'px';
+  fly.style.height = F.h + 'px';
   fly.width = Math.round(F.w * d);
   fly.height = Math.round(F.h * d);
   F.d = d;
 }
+$('pic').addEventListener('load', () => { const r = $('pic').naturalWidth / $('pic').naturalHeight; if (Math.abs(r - (F.page.w / F.page.h)) > 0.02) layoutFly(); });
 function release() {
   layoutFly();
   const cx = F.w / 2, cy = F.h / 2;
@@ -601,9 +632,8 @@ function release() {
 function spots() {
   const s = view.slots[view.focus];
   if (!s || !s.agentId || !s.boxes) return [];
-  const k = Math.max(F.w / 1.6, F.h); // matches object-fit: cover from the top left; pages are 1.6 to 1
-  const pw = k * 1.6, ph = k;
-  return s.boxes.map((b) => ({ x: b.x * pw, y: b.y * ph, w: b.w * pw, h: b.h * ph, label: b.label, kind: b.kind })).filter((b) => b.x + b.w < F.w && b.y + b.h < F.h - 6 && b.w < F.w * 0.9);
+  const { x, y, w, h } = F.page;
+  return s.boxes.map((b) => ({ x: x + b.x * w, y: y + b.y * h, w: b.w * w, h: b.h * h, label: b.label, kind: b.kind })).filter((b) => b.w < w * 0.9);
 }
 const steer = (p, tx, ty, pull, drag) => {
   p.vx = (p.vx + (tx - p.x) * pull) * drag;
@@ -636,7 +666,7 @@ function drawFly(now) {
   if (landed) brackets(landed, 5, Math.min(12, landed.h / 2 + 3));
 
   // workers spread over everything found, hop between finds, or trail whoever is working
-  const size = clamp(F.w / 85, 10, 18);
+  const size = clamp(F.page.w / 80, 9, 18);
   for (const w of F.workers) {
     let tx, ty;
     if (t > w.until) { w.pick = Math.random(); w.until = t + 1.4 + Math.random() * 3.6; }
@@ -654,7 +684,7 @@ function drawFly(now) {
   }
 
   // the crew
-  const big = clamp(F.w / 27, 30, 58);
+  const big = clamp(F.page.w / 25, 28, 56);
   g.font = `600 ${F.w < 700 ? 11 : 13}px "Geist Mono", monospace`;
   g.textBaseline = 'middle';
   g.textAlign = 'left';
@@ -1006,7 +1036,8 @@ async function load() {
   makeSeats(BEES);
   layoutMap();
   new ResizeObserver(layoutMap).observe(map);
-  new ResizeObserver(layoutFly).observe($('screen'));
+  try { if (localStorage.getItem('swarmRail')) setPin(true); } catch { /* storage unavailable */ }
+  new ResizeObserver(layoutFly).observe($('desk'));
   new ResizeObserver(sizePreviews).observe($('flow'));
   requestAnimationFrame(frame);
 }

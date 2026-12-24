@@ -128,6 +128,10 @@ export function bump(key, n = 1) {
 // ---- brain: everything the swarm has learned, searched by every later run ----
 export const KINDS = ['style', 'interface', 'prompting', 'mechanics', 'code'];
 
+// Raw text files open as plain black on white; there is no design there to learn from.
+export const isDesigned = (s) => s.fonts.length > 0 && (s.background.length > 1 || s.text.length > 1 || !/^(monospace|times|serif|sans-serif)/i.test(s.fonts[0].v));
+db.styles = db.styles.filter(isDesigned);
+
 // Styles are measured by the browser from the page itself, one record per site.
 export function styleSave(taskId, style) {
   const i = db.styles.findIndex((s) => s.host === style.host);

@@ -331,10 +331,10 @@ export async function kick() {
   try {
     await runTask(task);
     task.status = 'done';
-    log('system', 'info', 'Dossier ready', task.id);
+    log('system', 'info', 'Article ready', task.id);
     if (task.tweetId && xReplyEnabled && PUBLIC_URL) {
       try {
-        await xReply(task.tweetId, `Swarm dossier: ${PUBLIC_URL}/#run-${task.id}`);
+        await xReply(task.tweetId, `Swarm article: ${PUBLIC_URL}/#run-${task.id}`);
         log('system', 'info', 'Replied on X with the dossier link', task.id);
       } catch (e) {
         log('system', 'error', e.message, task.id);

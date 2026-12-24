@@ -25,8 +25,9 @@ and adds what it learned, so later runs start with more.
 - **The map**: the name, made of bees. Lit dots are real runs, named Swarm v1, v2 and so on in the
   order they were summoned. Hover one to look inside, click to step in; the front page never says
   what a swarm was about. Token use and model names are kept in the data file and never sent to the site.
-- **Inside a swarm**: the browser fills the page in its own colours, live or played back. The agents
-  are bees, v1_swarm to v8_swarm; the one reading flies between the real links, headings and buttons.
+- **Inside a swarm**: the browser as a whole window at the page's own proportions and colours, live or
+  played back. The agents are bees, v1_swarm to v8_swarm; the one reading flies between the real
+  links, headings and buttons. The rail on the right slides out on hover to show what each is writing.
 - **Database** (`#database`): finds, articles and build outs, wired together. A find links to the
   article it came from, to build outs that used it, and to similar finds (matched on shared uncommon
   words, or on measured colours and typefaces for styles).

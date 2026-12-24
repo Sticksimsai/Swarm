@@ -2,13 +2,13 @@
 // picture by picture, so what you see on the wall is the browser the agent is driving.
 import { chromium } from 'playwright-core';
 import { assertPublicUrl, hostAllowed } from './guard.js';
-import { emit, bump } from './store.js';
+import { emit, bump, isDesigned } from './store.js';
 import { startMemoryGuard, killBrowser } from './memory.js';
 
 const COUNT = Math.max(1, Math.min(6, Number(process.env.BROWSERS || 3)));
 // LITE=1 trades some fidelity for memory, so one browser fits a 512 MB server.
 const LITE = process.env.LITE === '1';
-const VIEW = { width: 1440, height: 900 };
+const VIEW = { width: 1440, height: 810 };
 
 class Slot {
   constructor(index) {
@@ -223,7 +223,7 @@ class Slot {
     const host = new URL(this.url).hostname.replace(/^www\./, '');
     if (status < 400 && !/duckduckgo|jina\.ai|github\.com|^api\./.test(host)) {
       const style = await this.measureStyle();
-      if (style && style.fonts.length) emit('style', { host, title: (await this.page.title().catch(() => '')).slice(0, 120), ...style });
+      if (style && isDesigned(style)) emit('style', { host, title: (await this.page.title().catch(() => '')).slice(0, 120), ...style });
     }
     this.title = (await this.page.title().catch(() => '')) || this.url;
     this.announce();
