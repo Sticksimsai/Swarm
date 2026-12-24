@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +19,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '20kb' }));
-app.use(express.static(path.join(here, '..', 'public'), { maxAge: 0, setHeaders: (res, file) => { if (file.endsWith('.woff2')) res.set('Cache-Control', 'public, max-age=31536000'); } }));
+// The page names its script and styles by their contents, so a browser can never pair a new page
+// with an old cached script.
+const PUBLIC = path.join(here, '..', 'public');
+const stamp = (file) => `${file}?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, file))).digest('hex').slice(0, 10)}`;
+const page = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replace('href="/style.css"', 'href="style.css"').replace('href="style.css"', `href="${stamp('style.css')}"`).replace('src="app.js"', `src="${stamp('app.js')}"`);
+app.get(['/', '/index.html'], (_req, res) => res.set('Cache-Control', 'no-cache').type('html').send(page));
+
+app.use(express.static(PUBLIC, { maxAge: 0, setHeaders: (res, file) => { if (file.endsWith('.woff2')) res.set('Cache-Control', 'public, max-age=31536000'); } }));
 
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
 

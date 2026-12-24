@@ -20,6 +20,7 @@ try {
   const state0 = await (await fetch(base + '/api/state')).json();
   check('state loads, test mode', state0.config.mode === 'test');
   check('3 browsers live', state0.slots.length === 3 && state0.slots.every((s) => s.live), JSON.stringify(state0.config.browserError));
+  check('page names its script by contents', /app\.js\?v=[a-f0-9]{10}/.test(await (await fetch(base + '/')).text()) && /style\.css\?v=[a-f0-9]{10}/.test(await (await fetch(base + '/')).text()));
   check('summon without key rejected', (await fetch(base + '/api/summon', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"target":"x"}' })).status === 401);
   const frame = await fetch(base + '/frame/0');
   check('browser frame is a JPEG', frame.ok && frame.headers.get('content-type') === 'image/jpeg');
