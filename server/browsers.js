@@ -115,13 +115,18 @@ class Slot {
         for (const n of document.querySelectorAll('a[href], button, input, h1, h2, h3')) {
           const r = n.getBoundingClientRect();
           if (r.width < 14 || r.height < 8 || r.top < 0 || r.left < 0 || r.bottom > height || r.right > width) continue;
+          // only what can be seen: closed menus and covered things still have a place in the layout
+          const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (!top || !(n.contains(top) || top.contains(n)) || (n.checkVisibility && !n.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) continue;
           const tag = n.tagName.toLowerCase();
           const kind = tag === 'a' ? 'link' : tag[0] === 'h' ? 'heading' : 'control';
           const label = (n.innerText || n.getAttribute('aria-label') || n.placeholder || '').trim().replace(/\s+/g, ' ').slice(0, 28);
-          out.push({ x: r.left / width, y: r.top / height, w: r.width / width, h: r.height / height, kind, label });
-          if (out.length >= 36) break;
+          out.push({ x: r.left / width, y: r.top / height, w: r.width / width, h: r.height / height, kind, label, menu: tag[0] !== 'h' && !!n.closest('nav, header, footer, [role=navigation]') });
+          if (out.length >= 160) break;
         }
-        return out;
+        // the page's own content comes before its menus
+        const pick = [...out.filter((b) => !b.menu), ...out.filter((b) => b.menu).slice(0, 8)].slice(0, 36);
+        return pick.map(({ menu, ...b }) => b);
       }, VIEW)
       .catch(() => []);
     this.scanned = true;

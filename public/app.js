@@ -557,8 +557,29 @@ function arriving(s) {
   say(id, building ? 'Opening its own build,' : 'Opening', titleFor(s));
   if (s.index === view.focus && view.shownUrl !== s.url) show({ kind: 'step', verb: building ? 'Opening its own build' : 'Opening', what: titleFor(s) });
 }
+// Leave out any spot where the picture is blank, such as a menu that had already closed.
+const sampler = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+function inkOnly(boxes) {
+  const pic = $('pic');
+  if (!pic.naturalWidth || !boxes.length) return boxes;
+  const W = 720, H = Math.round((W * pic.naturalHeight) / pic.naturalWidth);
+  sampler.canvas.width = W;
+  sampler.canvas.height = H;
+  sampler.drawImage(pic, 0, 0, W, H);
+  const px = sampler.getImageData(0, 0, W, H).data;
+  return boxes.filter((b) => {
+    let lo = 255, hi = 0;
+    for (let y = Math.max(0, Math.floor(b.y * H)); y < Math.min(H, (b.y + b.h) * H); y++) for (let x = Math.max(0, Math.floor(b.x * W)); x < Math.min(W, (b.x + b.w) * W); x++) {
+      const v = px[(y * W + x) * 4 + 1];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    return hi - lo > 40;
+  });
+}
 function arrived(s) {
   if (s.index !== view.focus) return;
+  s.boxes = inkOnly(s.boxes);
   view.shownUrl = s.url;
   if (s.agentId) say(s.agentId, s.url.startsWith('swarm://') ? 'Looking over its own build,' : 'Reading', titleFor(s));
   show({ kind: 'page' });
