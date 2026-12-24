@@ -14,21 +14,30 @@ real repo, reads the code, forks it and designs its own version, live on a dark 
 | Forker | Forks the repo (open licences only, plain code, no model) | no |
 | Builder | Designs the swarm's own version; writes SWARM.md into the fork | no |
 | Scribe | Writes the dossier | no |
+| Learner | Turns the run into lessons for later swarms | no |
 
 Scout, Hunter and Mapper run at the same time, one browser each. Every browser is a real
 headless Chromium page streamed to the dashboard. Each run reads the shared brain first
 and adds what it learned, so later runs start with more.
 
-## The dashboard
+## The site
 
-Black is the machine at rest, white is the machine at work.
+- **The map**: the name, set in dots. Each dot is a place for one swarm. Lit dots are real runs:
+  size is tokens used, shape is the model. Hover a lit dot to look inside, click to step in.
+- **Inside a swarm**: live if it is running, otherwise played back from its recording. The hooks sit
+  on real links, headings and buttons found in the page.
+- **What it has learned** (`#learned`): styles measured from pages (colours by area, typefaces,
+  sizes, corners) and lessons on interface, prompting, mechanics and code.
 
-- **The swarm**: 3,400 dots shared between the agents. Working agents pull most of them in; with
-  nothing to do they spell the name.
-- **Hooks**: brackets and lines sit on the real links, headings and buttons in the page each
-  browser has open, found by the server and sent with every frame.
-- **Agent columns**: the model's output, streamed as it is written.
-- **Counters**: measured tokens, pages, requests and tool calls, kept across restarts.
+## How it learns
+
+After each run the Learner saves three to six lessons. Later agents get the prompting lessons for
+their role and can search the rest. `/api/dataset` (needs the summon key) gives the whole database as
+JSON Lines; every record says whether it was measured in the browser or written by a model.
+Nothing is trained yet. Before training a model on the written records, check the terms of the
+model provider that wrote them; the measured records do not have that question.
+
+Recordings live in `DATA_DIR/runs`. Past `PICTURES_MB` (700) the oldest runs lose their pictures.
 
 ## Run it
 

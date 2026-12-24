@@ -3,7 +3,7 @@
 import { chromium } from 'playwright-core';
 import { assertPublicUrl, hostAllowed } from './guard.js';
 import { emit, bump } from './store.js';
-import { startMemoryGuard } from './memory.js';
+import { startMemoryGuard, killBrowser } from './memory.js';
 
 const COUNT = Math.max(1, Math.min(6, Number(process.env.BROWSERS || 3)));
 // LITE=1 trades some fidelity for memory, so one browser fits a 512 MB server.
@@ -60,7 +60,7 @@ class Slot {
     this.page.on('crash', () => {
       this.page = null;
       console.error(`[browsers] page ${this.index + 1} crashed; relaunching`);
-      if (browser) browser.close().catch(() => {}); // the disconnect handler brings everything back
+      killBrowser(); // the disconnect handler brings everything back
     });
     this.page.on('dialog', (d) => d.dismiss().catch(() => {}));
     const cdp = await context.newCDPSession(this.page);
@@ -114,11 +114,70 @@ class Slot {
     this.announce();
   }
 
+  // Measure how the page looks: colours by the area they cover, typefaces and sizes by the
+  // amount of text set in them, and corner radii. Numbers from the page, not a model's opinion.
+  async measureStyle() {
+    return this.page
+      .evaluate(() => {
+        const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        c.canvas.width = c.canvas.height = 1;
+        const seen = new Map();
+        const hex = (css) => {
+          if (seen.has(css)) return seen.get(css);
+          c.clearRect(0, 0, 1, 1);
+          c.fillStyle = css;
+          c.fillRect(0, 0, 1, 1);
+          const [r, g, b, a] = c.getImageData(0, 0, 1, 1).data;
+          const v = a < 200 ? null : '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('');
+          seen.set(css, v);
+          return v;
+        };
+        const add = (m, k, n) => k && m.set(k, (m.get(k) || 0) + n);
+        const back = new Map(), ink = new Map(), fonts = new Map(), sizes = new Map(), radii = new Map();
+        const screen = innerWidth * innerHeight;
+        const base = hex(getComputedStyle(document.body).backgroundColor) || hex(getComputedStyle(document.documentElement).backgroundColor) || '#ffffff';
+        add(back, base, screen);
+        let n = 0;
+        for (const e of document.body.querySelectorAll('*')) {
+          if (++n > 2500) break;
+          const r = e.getBoundingClientRect();
+          if (r.width < 2 || r.height < 2 || r.top > innerHeight * 3) continue;
+          const s = getComputedStyle(e);
+          if (s.visibility === 'hidden' || s.display === 'none') continue;
+          const area = Math.min(r.width * r.height, screen);
+          add(back, hex(s.backgroundColor), area);
+          let text = 0;
+          for (const t of e.childNodes) if (t.nodeType === 3) text += t.data.trim().length;
+          if (text) {
+            add(ink, hex(s.color), text);
+            add(fonts, s.fontFamily.split(',')[0].replace(/["']/g, '').trim(), text);
+            add(sizes, Math.round(parseFloat(s.fontSize)) + 'px', text);
+          }
+          const rad = parseFloat(s.borderTopLeftRadius);
+          if (rad > 0 && area > 200) add(radii, rad > 99 ? 'pill' : Math.round(rad) + 'px', 1);
+        }
+        const top = (m, k) => {
+          const all = [...m].sort((a, b) => b[1] - a[1]);
+          const sum = all.reduce((x, y) => x + y[1], 0) || 1;
+          return all.slice(0, k).map(([v, w]) => ({ v, share: Math.round((w / sum) * 1000) / 1000 }));
+        };
+        return { background: top(back, 6), text: top(ink, 5), fonts: top(fonts, 3), sizes: top(sizes, 6), radii: top(radii, 3) };
+      })
+      .catch(() => null);
+  }
+
   // Navigate and hand back what a reader needs: title, text, links.
   async open(rawUrl) {
     this.tooHeavy = false;
     try {
-      const result = await this.read(rawUrl);
+      let timer;
+      const limit = new Promise((_, no) => {
+        timer = setTimeout(() => {
+          killBrowser();
+          no(new Error('That page took too long, so it was skipped'));
+        }, 90_000);
+      });
+      const result = await Promise.race([this.read(rawUrl), limit]).finally(() => clearTimeout(timer));
       if (this.tooHeavy) throw new Error('page dropped');
       return result;
     } catch (e) {
@@ -161,6 +220,11 @@ class Slot {
       })
       .catch(() => ({ text: '', links: [] }));
     this.url = this.page.url();
+    const host = new URL(this.url).hostname.replace(/^www\./, '');
+    if (status < 400 && !/duckduckgo|jina\.ai|github\.com|^api\./.test(host)) {
+      const style = await this.measureStyle();
+      if (style && style.fonts.length) emit('style', { host, title: (await this.page.title().catch(() => '')).slice(0, 120), ...style });
+    }
     this.title = (await this.page.title().catch(() => '')) || this.url;
     this.announce();
     // scroll so the wall shows the page being read, then return to the top
@@ -217,13 +281,16 @@ startMemoryGuard(() => {
   for (const s of slots) s.tooHeavy = true;
 });
 
+let failures = 0;
 export async function startBrowsers() {
+  let launched = false;
   try {
     browser = await chromium.launch({
       headless: true,
       executablePath: process.env.CHROME_PATH || undefined,
       args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--mute-audio', ...(LITE ? ['--renderer-process-limit=1', '--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process', '--disable-extensions', '--js-flags=--max-old-space-size=160'] : [])],
     });
+    launched = true;
     browser.on('disconnected', () => {
       for (const s of slots) s.page = null;
       if (stopping) return;
@@ -233,10 +300,14 @@ export async function startBrowsers() {
     });
     for (const s of slots) await s.init(browser);
     browserError = null;
+    failures = 0;
     console.log(`[browsers] ${slots.length} live`);
   } catch (e) {
     browserError = e.message.split('\n')[0];
     console.error('[browsers] could not start:', browserError);
+    if (stopping || ++failures > 20) return;
+    if (browser && browser.isConnected()) killBrowser(); // up but unusable: its disconnect handler relaunches
+    else if (!launched) setTimeout(startBrowsers, 3000); // never came up, so nothing else will retry
   }
 }
 

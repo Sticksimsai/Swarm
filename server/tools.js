@@ -1,5 +1,5 @@
 // Tool definitions and handlers, assembled per role so each subagent only holds what its job needs.
-import { brainSave, brainSearch } from './store.js';
+import { brainSave, brainSearch, KINDS } from './store.js';
 import * as github from './github.js';
 import { xSearch, xSearchEnabled } from './x.js';
 
@@ -60,8 +60,14 @@ const DEFS = {
     description: 'Save one reusable pattern or finding to the shared brain so later runs can use it. Save things that generalise, not a copy of your report.',
     input_schema: {
       type: 'object',
-      properties: { title: str('Short title'), content: str('The pattern or finding'), tags: { type: 'array', items: { type: 'string' } } },
-      required: ['title', 'content'],
+      properties: {
+        kind: { type: 'string', enum: KINDS, description: 'style: colour, type, spacing, motion. interface: layout, flows, components. prompting: how agents should be instructed or should work, including what failed this run. mechanics: rules, fees, incentives. code: architecture, libraries, licences.' },
+        title: str('Short title that says the lesson itself'),
+        content: str('The lesson, specific enough to act on'),
+        role: str('For prompting lessons only: which agent it helps (scout, hunter, mapper, reader, builder, scribe)'),
+        tags: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['kind', 'title', 'content'],
     },
   },
 };
@@ -83,8 +89,9 @@ export function buildTools({ names, slot, task }) {
       const hits = brainSearch(query);
       return hits.length ? hits.map((h) => ({ title: h.title, content: h.content, tags: h.tags })) : 'Nothing in the brain on that yet.';
     },
-    brain_save: async ({ title, content, tags }) => {
-      brainSave({ taskId: task.id, title, content, tags });
+    brain_save: async ({ kind, title, content, tags, role }) => {
+      brainSave({ taskId: task.id, kind: KINDS.includes(kind) ? kind : 'interface', title, content, tags, role: typeof role === 'string' ? role.toLowerCase() : null });
+      task.lessons = (task.lessons || 0) + 1;
       return 'saved';
     },
   };

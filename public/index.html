@@ -11,37 +11,58 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="#">SWARM</a>
   <form id="summon" class="summon" autocomplete="off">
-    <input id="target" name="target" aria-label="Target" placeholder="Paste a link or project name" maxlength="500" required>
+    <input id="target" name="target" aria-label="Target" placeholder="Paste a link or project name to summon a swarm" maxlength="500" required>
     <input id="note" name="note" aria-label="Twist" placeholder="Add a twist (optional)" maxlength="300">
+    <select id="model" name="model" aria-label="Model"></select>
     <input id="key" name="key" type="password" aria-label="Summon key" placeholder="Summon key" autocomplete="off">
     <button type="submit">Summon</button>
   </form>
-  <ul class="flags" id="flags"></ul>
 </header>
 <p class="notice" id="notice" role="status" hidden></p>
 
-<main class="stage" id="stage">
-  <section class="wing" id="wingL" aria-label="Live browsers"></section>
-
-  <section class="field" id="field" aria-label="The swarm">
-    <div class="now"><p id="nowTarget"></p><p id="nowEvent"></p></div>
-    <div class="space" id="space"></div>
+<main class="home" id="home">
+  <h1 class="sr">Swarm</h1>
+  <canvas id="map"></canvas>
+  <p class="tip" id="tip" hidden></p>
+  <div class="base">
     <dl class="counters" id="counters"></dl>
-  </section>
-
-  <div class="wing" id="wingR">
-    <section class="runs" id="runs" aria-label="Runs">
-      <h2>Runs</h2>
-      <ol id="tasks"></ol>
+    <section class="latest" aria-label="Latest swarms"><h2>Latest swarms</h2><ol id="latest"></ol></section>
+    <section class="key" aria-label="How to read the dots">
+      <h2>Reading the dots</h2>
+      <p>One dot is one swarm. A bigger dot used more tokens.</p>
+      <ul id="shapes"></ul>
+      <a class="go" href="#learned">See what it has learned</a>
     </section>
   </div>
-
-  <canvas id="swarm" aria-hidden="true"></canvas>
 </main>
 
-<section class="minds" id="minds" aria-label="What each agent is thinking"></section>
+<section class="inside" id="inside" aria-label="Inside a swarm" hidden>
+  <div class="strip">
+    <a href="#" id="back">All swarms</a>
+    <p id="vTitle"></p>
+    <p id="vFacts"></p>
+    <a href="#" id="vDossier">Read the dossier</a>
+  </div>
+  <div class="stage" id="stage">
+    <div class="wing" id="wingL"></div>
+    <div class="field"><p class="now" id="now"></p><div class="space" id="space"></div></div>
+    <div class="wing" id="wingR"></div>
+    <canvas id="swarm" aria-hidden="true"></canvas>
+  </div>
+  <div class="minds" id="minds"></div>
+</section>
+
+<section class="learned" id="learned" aria-label="What the swarm has learned" hidden>
+  <div class="lhead">
+    <a href="#">All swarms</a>
+    <h1>What the swarm has learned</h1>
+    <button id="download" type="button">Download the dataset</button>
+  </div>
+  <p class="lintro">Styles are measured from the pages the browsers open. Lessons are written after each run, and later swarms read them before they start.</p>
+  <div class="lbar"><div id="kinds" role="group" aria-label="Kind"></div><input id="find" type="search" aria-label="Search" placeholder="Search"></div>
+  <div class="lbody" id="lbody"></div>
+</section>
 
 <aside class="dossier" id="dossier" aria-label="Dossier" hidden>
   <div class="dhead">

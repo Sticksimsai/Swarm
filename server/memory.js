@@ -1,6 +1,6 @@
 // Memory guard for small servers. Adds up the memory of this process and its browser that the system
 // cannot reclaim (program files mapped from disk can be, so they are left out), and when
-// that nears the limit stops the page renderers, so one heavy page cannot take the server down.
+// that nears the limit stops the browser (it comes straight back), so one heavy page cannot take the server down.
 import fs from 'node:fs';
 
 const LIMIT_MB = Number(process.env.MEMORY_LIMIT_MB || (process.env.LITE === '1' ? 360 : 0));
@@ -21,6 +21,17 @@ function family() {
   return out;
 }
 
+// Asking a stuck browser to close can wait for ever, so take it down outright. The pool relaunches it.
+export function killBrowser() {
+  let pids = [];
+  try { pids = family().slice(1); } catch { return; }
+  for (const p of pids) {
+    try {
+      process.kill(Number(p), 'SIGKILL');
+    } catch { /* already gone */ }
+  }
+}
+
 export function startMemoryGuard(onTrip) {
   if (!LIMIT_MB || !fs.existsSync('/proc/self/smaps_rollup')) return;
   let restUntil = 0;
@@ -38,10 +49,6 @@ export function startMemoryGuard(onTrip) {
     restUntil = Date.now() + 3000;
     console.error(`[memory] ${Math.round(kb / 1024)} MB in use, limit ${LIMIT_MB}; dropping the open page`);
     onTrip();
-    for (const p of pids) {
-      try {
-        if (fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes('--type=renderer')) process.kill(Number(p), 'SIGKILL');
-      } catch { /* already gone */ }
-    }
+    killBrowser();
   }, 100).unref();
 }

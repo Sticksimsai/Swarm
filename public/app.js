@@ -1,6 +1,5 @@
-/* Swarm dashboard: state from /api/state, kept live over /api/stream.
-   Everything drawn here is real: the text is the agents' own output as it streams, the hooks
-   sit on elements found in the page each browser has open, the counters are measured. */
+/* Swarm. The home page is a map: the name, set in dots, one dot per run. Going into a dot opens
+   that run, live if it is working now, played back from its recording if it has finished. */
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -8,10 +7,23 @@ const el = (tag, cls, text) => {
   if (text != null) n.textContent = text;
   return n;
 };
-const REPLAY = window.SWARM_REPLAY || null; // recorded session, for the standalone preview
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const S = { config: {}, roles: [], agents: {}, slots: [], tasks: [], stats: {}, brainCount: 0 };
-const compact = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e5 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString('en'));
+const TOUCH = matchMedia('(hover: none)').matches;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const compact = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString('en'));
+const short = (t) => t.replace(/^https?:\/\/(www\.)?/, '').replace(/\?.*$/, '').replace(/\/$/, '');
+const modelName = (m) => { const p = String(m || '').replace(/^claude-/, '').match(/^([a-z]+)-(.+)$/); return p ? p[1][0].toUpperCase() + p[1].slice(1) + ' ' + p[2].replace(/-/g, '.') : m || 'unknown model'; };
+const S = { config: {}, roles: [], agents: {}, slots: [], tasks: [], stats: {}, brainCount: 0, styleCount: 0, log: [] };
+const name = (t) => (/^https?:\/\/(x|twitter)\.com\/([^/]+)\/status/.exec(t.target) || [])[2] ? '@' + /com\/([^/]+)/.exec(t.target)[1] + ' on X' : short(t.target);
+const say = (t) => `${name(t)}, ${t.status === 'queued' ? 'queued' : compact(t.tokens) + ' tokens'}, ${modelName(t.model)}`;
+
+// ---------- shapes: which model a swarm ran on ----------
+const shapeOf = (m) => (/opus|fable/.test(m) ? 'ring' : /haiku/.test(m) ? 'square' : 'disc');
+const SHAPE_SVG = {
+  disc: '<circle cx="5.5" cy="5.5" r="5" fill="#fff"/>',
+  ring: '<circle cx="5.5" cy="5.5" r="4.4" fill="none" stroke="#fff" stroke-width="2"/>',
+  square: '<rect x="1" y="1" width="9" height="9" fill="#fff"/>',
+};
 
 // ---------- header ----------
 function notice(text) {
@@ -20,29 +32,27 @@ function notice(text) {
 }
 function renderTop() {
   const c = S.config;
-  const f = $('flags');
-  f.replaceChildren();
-  const add = (on, text) => f.append(el('li', on ? 'on' : '', text));
-  add(c.mode === 'live', c.mode === 'live' ? c.model : c.mode === 'test' ? 'test model' : 'no model key');
-  add(c.xListening, c.xListening ? `listening on X${c.xHandle ? ' @' + c.xHandle : ''}` : 'X off');
-  add(c.forkEnabled, c.forkEnabled ? 'forking on' : 'forking off');
-  add(false, `${c.runsToday ?? 0} of ${c.dailyCap ?? 0} runs today`);
+  const sel = $('model');
+  if (sel.options.length !== c.models.length) {
+    sel.replaceChildren(...c.models.map((m) => { const o = el('option', '', modelName(m)); o.value = m; return o; }));
+    sel.value = c.model;
+    $('shapes').replaceChildren(...c.models.map((m) => { const li = el('li'); li.innerHTML = `<svg viewBox="0 0 11 11" aria-hidden="true">${SHAPE_SVG[shapeOf(m)]}</svg>`; li.append(modelName(m)); return li; }));
+  }
   $('key').disabled = !c.summonNeedsKey;
   $('summon').querySelector('button').disabled = !c.summonAvailable;
-  if (REPLAY) { notice(REPLAY.note); ['target', 'note', 'key'].forEach((id) => { $(id).disabled = true; }); }
-  else if (c.browserError) notice('Browsers are offline: ' + c.browserError);
+  if (c.browserError) notice('Browsers are offline: ' + c.browserError);
   else if (c.mode === 'no-key') notice('Add ANTHROPIC_API_KEY to start the agents. Summons queue up until then.');
   else if (c.mode === 'test') notice('Test model: browsers and pipeline are real, the text and token counts are scripted.');
   else if (!c.summonAvailable) notice('Set ADMIN_KEY to summon from this page.');
+  else notice('');
 }
-
-// ---------- counters ----------
 const COUNTERS = [
+  ['swarms', () => S.tasks.filter((t) => t.status !== 'queued').length],
   ['tokens', () => (S.stats.tokensIn || 0) + (S.stats.tokensOut || 0)],
   ['pages read', () => S.stats.pages || 0],
   ['requests', () => S.stats.requests || 0],
-  ['tool calls', () => S.stats.tools || 0],
-  ['memories', () => S.brainCount || 0],
+  ['lessons', () => S.brainCount],
+  ['styles measured', () => S.styleCount],
 ].map(([label, get]) => {
   const box = el('div');
   const dd = el('dd', null, '0');
@@ -58,160 +68,18 @@ function tickCounters() {
     c.dd.textContent = compact(c.shown);
   }
 }
-
-// ---------- browsers ----------
-function renderPanes() {
-  if (document.querySelectorAll('.pane').length !== S.slots.length) {
-    document.querySelectorAll('.pane').forEach((p) => p.remove());
-    const left = Math.ceil(S.slots.length * 0.6);
-    $('stage').classList.toggle('solo', S.slots.length === 1);
-    S.slots.forEach((s, i) => {
-      const pane = el('section', 'pane');
-      pane.id = 'pane' + s.index;
-      const bar = el('div', 'bar');
-      bar.append(el('b'), el('span'));
-      const view = el('div', 'view');
-      if (s.live) {
-        const img = el('img');
-        img.alt = `Live view of browser ${s.index + 1}`;
-        view.append(img);
-      } else view.append(el('p', null, 'This browser is offline.'));
-      pane.append(bar, view);
-      if (i < left) $('wingL').append(pane);
-      else $('wingR').insertBefore(pane, $('runs'));
-    });
-  }
-  S.slots.forEach((s) => { updatePane(s); if (s.n) loadShot(s.index); });
-}
-// One picture in flight per browser; positions wait for the picture they were measured on.
-const shots = {};
-async function loadShot(index) {
-  const q = (shots[index] ??= { busy: false, again: false, shown: 0, waiting: null, url: '' });
-  if (REPLAY) return;
-  if (q.busy) { q.again = true; return; }
-  q.busy = true;
-  try {
-    const res = await fetch('/frame/' + index);
-    if (res.ok) {
-      const url = URL.createObjectURL(await res.blob());
-      const img = document.querySelector(`#pane${index} img`);
-      if (img) {
-        const next = new Image();
-        next.src = url;
-        await next.decode();
-        img.src = url;
-        await img.decode().catch(() => {});
-        if (q.url) URL.revokeObjectURL(q.url);
-        q.url = url;
-        checkTone();
-      }
-      q.shown = Number(res.headers.get('X-Frame'));
-      settle(index);
-    }
-  } catch { /* the next picture will do */ }
-  q.busy = false;
-  if (q.again) { q.again = false; loadShot(index); }
-}
-function settle(index) {
-  const q = shots[index];
-  const s = S.slots.find((x) => x.index === index);
-  if (q && s && q.waiting && q.shown >= q.waiting.n) { s.boxes = q.waiting.boxes; q.waiting = null; }
-}
-function updatePane(s) {
-  const pane = $('pane' + s.index);
-  if (!pane) return;
-  pane.classList.toggle('busy', !!s.agent);
-  pane.querySelector('b').textContent = s.agent || 'Idle';
-  const u = pane.querySelector('.bar span');
-  u.textContent = s.url ? short(s.url) : 'waiting for an agent';
-  u.title = s.title || '';
-}
-// Bright pages are shown as negatives so the wall stays black.
-const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-probe.canvas.width = 16;
-probe.canvas.height = 10;
-function checkTone() {
-  document.querySelectorAll('.view img').forEach((img) => {
-    if (!img.naturalWidth) return;
-    try {
-      probe.drawImage(img, 0, 0, 16, 10);
-      const d = probe.getImageData(0, 0, 16, 10).data;
-      let sum = 0;
-      for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
-      img.classList.toggle('neg', sum / (160 * 3) > 128);
-    } catch { /* frame not ready */ }
-  });
-}
-if (!REPLAY) setInterval(checkTone, 1000);
-
-// ---------- minds ----------
-const minds = {};
-function renderMinds() {
-  $('minds').replaceChildren();
-  for (const r of S.roles) {
-    const box = el('article', 'mind');
-    const head = el('header');
-    const status = el('span');
-    head.append(el('h2', null, r.name), status);
-    const job = el('p', 'job', r.job);
-    const out = el('div', 'out');
-    box.append(head, job, out);
-    $('minds').append(box);
-    minds[r.id] = { box, status, job, out, open: null, role: r };
-    updateMind(r.id);
-  }
-}
-function updateMind(id) {
-  const m = minds[id];
-  const a = S.agents[id];
-  if (!m || !a) return;
-  m.box.className = 'mind ' + a.status;
-  m.status.textContent = a.status;
-  m.job.textContent = a.tokens ? `${compact(a.tokens)} tokens, ${a.tools} ${a.tools === 1 ? 'tool' : 'tools'}` : m.role.job;
-}
-function put(id, kind, text) {
-  const m = minds[id];
-  if (!m) return null;
-  const p = el('p', kind, text);
-  m.out.append(p);
-  while (m.out.children.length > 14) m.out.firstChild.remove();
-  return p;
-}
-function addDelta({ id, text }) {
-  const m = minds[id];
-  if (!m) return;
-  if (!m.open) m.open = put(id, 'think', '');
-  m.open.textContent += text;
-}
-function addLog(l) {
-  if (l.role === 'system') { $('nowEvent').textContent = l.text; return; }
-  const m = minds[l.role];
-  if (!m) return;
-  if (l.kind === 'think' && m.open) { m.open.textContent = l.text; m.open = null; return; }
-  m.open = null;
-  put(l.role, l.kind, l.text);
-}
-
-// ---------- runs ----------
-const short = (t) => t.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
 function renderTasks() {
-  const ol = $('tasks');
-  ol.replaceChildren();
-  const order = { running: 0, queued: 1 };
-  const list = [...S.tasks].sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2) || b.createdAt - a.createdAt);
-  if (!list.length) ol.append(el('li', 'none', 'No runs yet. Paste a link above and press Summon.'));
-  for (const t of list) {
-    const li = el('li');
-    const a = el('a', 'run ' + t.status);
+  const rank = { running: 0, queued: 1 };
+  const list = [...S.tasks].sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || b.seq - a.seq).slice(0, 4);
+  $('latest').replaceChildren(...(list.length ? list : [null]).map((t) => {
+    const li = el('li', t ? '' : 'none', t ? null : 'None yet. Summon one above and it takes the first dot.');
+    if (!t) return li;
+    const a = el('a');
     a.href = '#run-' + t.id;
-    const done = Object.values(t.agents).filter((x) => x.status === 'done').length;
-    const from = t.source === 'x' ? `X, ${t.summoner || 'unknown'}` : t.source === 'scout' ? 'picked by the swarm' : 'summoned here';
-    a.append(el('span', null, short(t.target)), el('span', null, t.status), el('small', null, `${from}, ${done} of ${S.roles.length} agents finished${t.fork ? ', forked' : ''}`));
+    a.append(el('span', '', name(t)), el('span', '', t.status === 'done' ? `${compact(t.tokens)} tokens` : t.status));
     li.append(a);
-    ol.append(li);
-  }
-  const live = list.find((t) => t.status === 'running');
-  $('nowTarget').textContent = live ? `Working on ${short(live.target)}` : 'Waiting for a summon';
+    return li;
+  }));
 }
 
 // ---------- markdown (escaped first, then a small safe subset) ----------
@@ -257,137 +125,426 @@ function md(src) {
   return out.join('\n');
 }
 
-// ---------- dossier ----------
-let openId = null;
-async function getTask(id) {
-  if (REPLAY) { const t = REPLAY.task; if (t && t.id === id && S.tasks.some((x) => x.id === id && x.status === 'done')) return t; const live = S.tasks.find((x) => x.id === id); return live ? { ...live, findings: {} } : null; }
-  const res = await fetch('/api/tasks/' + encodeURIComponent(id));
-  return res.ok ? res.json() : null;
-}
-async function showDossier(id) {
-  openId = id;
-  $('dossier').hidden = false;
-  const t = await getTask(id).catch(() => null);
-  if (openId !== id) return;
-  const meta = $('dMeta');
-  const body = $('dBody');
-  meta.replaceChildren();
-  body.replaceChildren();
-  if (!t) { $('dTitle').textContent = 'That run was not found'; return; }
-  $('dTitle').textContent = short(t.target);
-  const add = (text, href) => {
-    const li = el('li');
-    if (href) { const a = el('a', null, text); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; li.append(a); } else li.textContent = text;
-    meta.append(li);
+// ---------- the map ----------
+const map = $('map');
+const m2 = map.getContext('2d');
+const M = { w: 0, h: 0, dpr: 1, seats: [], order: [], box: null, k: 1, goal: 1, fx: 0, fy: 0, mx: -999, my: -999, hot: null };
+
+// The name as a dot grid. Seats are handed out in a fixed shuffled order, so a run keeps its dot.
+function makeSeats(need) {
+  const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  c.canvas.width = 1200;
+  c.canvas.height = 300;
+  c.font = '800 300px Geist, sans-serif';
+  c.font = `800 ${(300 * 1180) / c.measureText('SWARM').width}px Geist, sans-serif`;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText('SWARM', 600, 160);
+  const px = c.getImageData(0, 0, 1200, 300).data;
+  const grid = (step) => {
+    const out = [];
+    let row = 0;
+    for (let y = step / 2; y < 300; y += step * 0.866, row++) for (let x = step / 2 + (row % 2 ? step / 2 : 0); x < 1200; x += step) if (px[((y | 0) * 1200 + (x | 0)) * 4 + 3] > 128) out.push([x, y]);
+    return out;
   };
-  add(t.status);
-  if (t.summoner) add('summoned by ' + t.summoner);
-  if (t.repo) add(`${t.repo}${t.repoLicence ? ` (${t.repoLicence})` : ''}`, 'https://github.com/' + t.repo);
-  if (t.fork) add('fork: ' + t.fork, 'https://github.com/' + t.fork);
-  if (/^https?:\/\//.test(t.target)) add('open target', t.target);
-  const doc = el('div', 'doc');
-  if (t.dossier) doc.innerHTML = md(t.dossier);
-  else doc.append(el('p', null, t.status === 'failed' ? 'This run failed: ' + (t.error || 'unknown error') : t.status === 'queued' ? 'Queued. The dossier appears here once the swarm has worked it.' : 'The swarm is on this now. The dossier appears here when the Scribe finishes.'));
-  body.append(doc);
-  const have = S.roles.filter((r) => t.findings[r.id] || (t.agents[r.id] && t.agents[r.id].note));
-  if (have.length) body.append(el('h2', 'found', 'What each agent found'));
-  for (const r of have) {
-    const d = el('details');
-    const sum = el('summary');
-    sum.append(el('span', null, r.name), el('span', null, t.agents[r.id] ? t.agents[r.id].status : ''));
-    const inner = el('div', 'doc');
-    inner.innerHTML = md(t.findings[r.id] || t.agents[r.id].note);
-    d.append(sum, inner);
-    body.append(d);
-  }
+  let lo = 2, hi = 20;
+  for (let i = 0; i < 14; i++) { const mid = (lo + hi) / 2; if (grid(mid).length >= need) lo = mid; else hi = mid; }
+  const pts = grid(lo);
+  const ys = pts.map((p) => p[1]);
+  const top = Math.min(...ys), height = Math.max(...ys) - top;
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = pts.length - 1; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [pts[i], pts[j]] = [pts[j], pts[i]]; }
+  M.aspect = 1200 / height;
+  M.step = lo / 1200;
+  M.seats = pts.map(([x, y]) => ({ nx: x / 1200, ny: (y - top) / height, x: Math.random() * innerWidth, y: Math.random() * innerHeight, vx: 0, vy: 0, a: rnd() * 6.283 }));
 }
-function route() {
-  const m = location.hash.match(/^#run-([a-f0-9]+)$/);
-  if (m) showDossier(m[1]);
-  else { openId = null; $('dossier').hidden = true; }
+function layoutMap() {
+  const r = map.getBoundingClientRect();
+  M.w = r.width;
+  M.h = r.height;
+  if (innerWidth > 860) inside.style.setProperty('--top', `${r.top}px`); // starts right under the header and any notice
+  M.dpr = Math.min(2, devicePixelRatio || 1);
+  map.width = M.w * M.dpr;
+  map.height = M.h * M.dpr;
+  const free = M.w > 860 ? M.h - 180 : M.h; // the band along the bottom
+  const w = Math.min(M.w * 0.92, free * 0.8 * M.aspect);
+  M.box = { x: (M.w - w) / 2, y: (free - w / M.aspect) / 2, w, h: w / M.aspect };
 }
-addEventListener('hashchange', route);
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && openId) location.hash = ''; });
+const seatOf = (t) => M.seats[t.seq % M.seats.length];
+// Sizes run from small to large by tokens. As the map fills, the largest shrink until neighbours fit.
+const radiusOf = (t) => {
+  const gap = M.step * M.box.w;
+  const crowd = Math.min(1, S.tasks.length / 200);
+  const size = clamp(Math.log10(Math.max(1, (t.tokens || 0) / 20000)) / 2, 0, 1); // 20k to 2M
+  return Math.max(2.2, gap * (0.3 + size * (1.05 * (1 - crowd) + 0.19 * crowd)));
+};
 
-// ---------- summon ----------
-try { $('key').value = localStorage.getItem('swarmKey') || ''; } catch { /* storage unavailable */ }
-$('summon').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const key = $('key').value;
-  try { localStorage.setItem('swarmKey', key); } catch { /* storage unavailable */ }
-  try {
-    const res = await fetch('/api/summon', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-admin-key': key },
-      body: JSON.stringify({ target: $('target').value, note: $('note').value }),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) return notice(j.error || 'The summon was not accepted. Try again.');
-    $('target').value = '';
-    $('note').value = '';
-    renderTop();
-  } catch {
-    notice('Could not reach the server. Check it is running, then summon again.');
+function drawMap(now) {
+  const t = now / 1000;
+  M.k += (M.goal - M.k) * (STILL ? 1 : 0.09);
+  if (view.state === 'open' && M.k > 8) return; // covered
+  m2.setTransform(M.dpr, 0, 0, M.dpr, 0, 0);
+  m2.clearRect(0, 0, M.w, M.h);
+  const gap = M.step * M.box.w;
+  const k = M.k;
+  const X = (x) => M.fx + (x - M.fx) * k;
+  const Y = (y) => M.fy + (y - M.fy) * k;
+  const taken = new Set(S.tasks.map((r) => r.seq % M.seats.length));
+  const r0 = Math.max(0.75, gap * 0.17) * Math.min(k, 4);
+  const reach = 95;
+  const shades = [[], [], []];
+  M.seats.forEach((p, i) => {
+    const hx = M.box.x + p.nx * M.box.w, hy = M.box.y + p.ny * M.box.h;
+    if (STILL) { p.x = hx; p.y = hy; } else {
+      p.vx = (p.vx + (hx - p.x) * 0.03) * 0.84;
+      p.vy = (p.vy + (hy - p.y) * 0.03) * 0.84;
+      const dx = hx - M.mx, dy = hy - M.my, d2 = dx * dx + dy * dy;
+      if (k < 1.2 && d2 < reach * reach && !taken.has(i)) { const f = (1 - Math.sqrt(d2) / reach) * 1.1 / (Math.sqrt(d2) + 1); p.vx += dx * f; p.vy += dy * f; }
+      p.x += p.vx;
+      p.y += p.vy;
+    }
+    if (taken.has(i)) return;
+    const wave = Math.sin(p.nx * 9 - t * 0.9 + p.ny * 2) + Math.sin(p.a + t * 0.6) * 0.6;
+    shades[wave > 0.75 ? 2 : wave > -0.4 ? 1 : 0].push(p);
+  });
+  ['#5a5a5a', '#8a8a8a', '#c8c8c8'].forEach((c, s) => {
+    m2.fillStyle = c;
+    m2.beginPath();
+    for (const p of shades[s]) { const x = X(p.x), y = Y(p.y); if (x > -9 && y > -9 && x < M.w + 9 && y < M.h + 9) { m2.moveTo(x + r0, y); m2.arc(x, y, r0, 0, 6.283); } }
+    m2.fill();
+  });
+  m2.fillStyle = m2.strokeStyle = '#fff';
+  for (const r of S.tasks) {
+    const p = seatOf(r);
+    const x = X(p.x), y = Y(p.y);
+    let R = radiusOf(r) * Math.min(k, 3);
+    m2.globalCompositeOperation = 'destination-out';
+    m2.beginPath(); m2.arc(x, y, R + 3, 0, 6.283); m2.fill();
+    m2.globalCompositeOperation = 'source-over';
+    if (r.status === 'running') {
+      R *= 1 + 0.12 * Math.sin(t * 6);
+      for (let j = 0; j < 3; j++) { const q = (t * 0.45 + j / 3) % 1; m2.globalAlpha = (1 - q) * 0.8; m2.lineWidth = 1; m2.beginPath(); m2.arc(x, y, R + 4 + q * 44, 0, 6.283); m2.stroke(); }
+      m2.globalAlpha = 1;
+    }
+    if (r.status === 'failed' || r.status === 'queued') { m2.lineWidth = 1; m2.setLineDash([2, 2]); m2.beginPath(); m2.arc(x, y, R, 0, 6.283); m2.stroke(); m2.setLineDash([]); continue; }
+    const shape = shapeOf(r.model);
+    if (shape === 'square') m2.fillRect(x - R * 0.88, y - R * 0.88, R * 1.76, R * 1.76);
+    else if (shape === 'ring') { m2.lineWidth = Math.max(1.6, R * 0.42); m2.beginPath(); m2.arc(x, y, R - m2.lineWidth / 2, 0, 6.283); m2.stroke(); }
+    else { m2.beginPath(); m2.arc(x, y, R, 0, 6.283); m2.fill(); }
   }
+  // name the newest swarm, so there is always one to aim for
+  const last = S.tasks.reduce((a, b) => (!a || b.seq > a.seq ? b : a), null);
+  if (last && k < 1.05 && !M.hot && M.w > 860) {
+    const p = seatOf(last), R = radiusOf(last);
+    const up = p.y < M.box.y + M.box.h / 2;
+    const y1 = up ? M.box.y - 20 : M.box.y + M.box.h + 22;
+    const right = p.x < M.w / 2;
+    m2.lineWidth = 1;
+    m2.beginPath(); m2.moveTo(p.x, p.y + (up ? -R - 3 : R + 3)); m2.lineTo(p.x, y1); m2.lineTo(p.x + (right ? 14 : -14), y1); m2.stroke();
+    m2.font = '500 12.5px "Geist Mono", monospace';
+    m2.textAlign = right ? 'left' : 'right';
+    m2.textBaseline = 'middle';
+    m2.fillText((last.status === 'running' ? 'Working now: ' : 'Newest: ') + say(last), p.x + (right ? 20 : -20), y1);
+  }
+}
+function nearest(x, y) {
+  let best = null, bd = 1e9;
+  for (const t of S.tasks) { const p = seatOf(t); const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = t; } }
+  return best && bd < Math.max(TOUCH ? 24 : 13, radiusOf(best) + 6) ? best : null;
+}
+let intent = 0;
+map.addEventListener('pointermove', (e) => {
+  const r = map.getBoundingClientRect();
+  M.mx = e.clientX - r.left;
+  M.my = e.clientY - r.top;
+  if (view.state !== 'closed' || e.pointerType === 'touch') return;
+  const hit = nearest(M.mx, M.my);
+  if (hit !== M.hot) {
+    M.hot = hit;
+    clearTimeout(intent);
+    if (hit) intent = setTimeout(() => dive(hit.id, 'peek'), 260);
+  }
+  map.classList.toggle('hot', !!hit);
+  const near = hit ? null : M.seats.find((p) => Math.hypot(p.x - M.mx, p.y - M.my) < 7);
+  const tip = $('tip');
+  tip.hidden = !hit && !near;
+  if (tip.hidden) return;
+  tip.className = 'tip' + (hit ? '' : ' free');
+  tip.textContent = hit ? say(hit) : 'A free dot, waiting for its swarm';
+  const flip = M.mx > M.w - 340;
+  tip.style.transform = `translate(${flip ? M.mx - tip.offsetWidth - 14 : M.mx + 14}px, ${M.my + 16}px)`;
 });
+map.addEventListener('pointerleave', () => { M.mx = M.my = -999; M.hot = null; clearTimeout(intent); $('tip').hidden = true; });
+map.addEventListener('click', (e) => { const r = map.getBoundingClientRect(); const hit = nearest(e.clientX - r.left, e.clientY - r.top); if (hit) location.hash = '#run-' + hit.id; });
 
-// ---------- the swarm ----------
-// Dots belong to agents. A working agent pulls most of them in, a finished one lets them go to
-// the core. With nothing to do they fly in formation as the name.
+// ---------- diving into a swarm ----------
+const inside = $('inside');
+const view = { state: 'closed', id: null, live: false, agents: {}, slots: [], token: 0, base: '' };
+function setOrigin(t) {
+  const p = seatOf(t);
+  const r = map.getBoundingClientRect();
+  M.fx = M.box.x + p.nx * M.box.w;
+  M.fy = M.box.y + p.ny * M.box.h;
+  const top = innerWidth > 860 ? r.top : 0;
+  inside.style.transformOrigin = `${r.left + M.fx}px ${r.top + M.fy - top}px`;
+}
+function dive(id, state) {
+  const t = S.tasks.find((x) => x.id === id);
+  if (!t) return notice('That swarm was not found.');
+  const fresh = view.id !== id;
+  if (view.state === 'closed') setOrigin(t);
+  $('tip').hidden = true;
+  inside.hidden = false;
+  inside.offsetWidth; // start the transition from the dot
+  view.state = state;
+  inside.classList.toggle('peek', state === 'peek');
+  inside.classList.toggle('open', state === 'open');
+  M.goal = 14;
+  $('home').classList.add('diving');
+  if (fresh) loadView(t);
+}
+function surface() {
+  if (view.state === 'closed') return;
+  view.state = 'closed';
+  view.token++;
+  inside.classList.remove('peek', 'open');
+  M.goal = 1;
+  $('home').classList.remove('diving');
+  M.hot = null;
+  setTimeout(() => { if (view.state === 'closed') { inside.hidden = true; view.id = null; } }, STILL ? 0 : 420);
+}
+inside.addEventListener('pointerleave', () => { if (view.state === 'peek') surface(); });
+inside.addEventListener('click', () => { if (view.state === 'peek') location.hash = '#run-' + view.id; });
+
+async function loadView(t) {
+  const token = ++view.token;
+  Object.assign(view, { id: t.id, live: t.status === 'running', agents: {}, slots: [] });
+  for (const r of S.roles) view.agents[r.id] = view.live ? { ...S.agents[r.id] } : { status: 'waiting', tokens: 0, tools: 0 };
+  $('now').textContent = '';
+  heading(t);
+  renderMinds();
+  if (view.live) {
+    view.slots = S.slots.map((s) => ({ ...s, boxes: [] }));
+    renderPanes();
+    S.log.filter((l) => l.taskId === t.id).forEach(addLog);
+    view.slots.forEach((s) => loadShot(s.index));
+    settleLayout();
+    return;
+  }
+  renderPanes(1);
+  settleLayout();
+  if (t.status === 'queued') { $('now').textContent = 'Queued. This swarm starts when the one before it finishes.'; return; }
+  const d = await fetch('/api/tasks/' + t.id).then((r) => r.json()).catch(() => null);
+  if (token !== view.token) return;
+  if (!d || !d.recording || !d.recording.events.length) {
+    for (const r of S.roles) view.agents[r.id] = { tokens: 0, tools: 0, ...(t.agents[r.id] || { status: 'skipped' }) };
+    S.roles.forEach((r) => {
+      updateMind(r.id);
+      const text = d && (d.findings[r.id] || (t.agents[r.id] || {}).note);
+      if (text) put(r.id, 'think', String(text).replace(/[#*`]/g, '').slice(0, 420));
+    });
+    document.querySelector('.pane .view').append(el('p', null, 'No pictures were kept for this swarm. Its dossier has everything it found.'));
+    $('now').textContent = t.error ? 'Stopped: ' + t.error : 'This swarm ran before recording began';
+    regroup();
+    return;
+  }
+  play(t, d.recording, token);
+}
+function heading(t) {
+  $('vTitle').textContent = name(t);
+  $('vFacts').textContent = [view.live ? 'live' : t.status, modelName(t.model), `${compact(t.tokens)} tokens`, t.pages ? `${t.pages} pages` : '', t.lessons ? `${t.lessons} lessons` : '', t.repo || ''].filter(Boolean).join(', ');
+  $('vDossier').href = '#dossier-' + t.id;
+  $('vDossier').hidden = t.status === 'queued';
+}
+
+// Play a recording back at about ten times the speed, with the long waits taken out.
+async function play(t, recording, token) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  view.slots = Array.from({ length: recording.browsers || 1 }, (_, index) => ({ index, agent: null, agentId: null, url: '', boxes: [] }));
+  renderPanes();
+  settleLayout();
+  const shots = recording.events.filter((e) => e[1] === 'browser' && e[2].shot != null);
+  shots.slice(0, 6).forEach((e) => { new Image().src = `/runs/${t.id}/${e[2].shot}.jpg`; });
+  while (token === view.token) {
+    let prev = 0;
+    for (const [at, type, d] of recording.events) {
+      const wait = Math.min(type === 'browser' && d.shot != null ? 1100 : 600, (at - prev) / 9);
+      prev = at;
+      if (wait > 12) await sleep(wait);
+      if (token !== view.token) return;
+      if (type === 'log') addLog(d);
+      else if (type === 'agent') { view.agents[d.id] = d; updateMind(d.id); regroup(); }
+      else if (type === 'browser') {
+        const s = { ...d, boxes: [] };
+        view.slots[d.index] = s;
+        updatePane(s);
+        if (d.shot != null) showPicture(d.index, `/runs/${t.id}/${d.shot}.jpg`).then((ok) => { if (ok && view.slots[d.index] === s) s.boxes = d.boxes; });
+      }
+    }
+    await sleep(6000);
+    if (token !== view.token) return;
+    for (const r of S.roles) view.agents[r.id] = { status: 'waiting', tokens: 0, tools: 0 };
+    renderMinds();
+  }
+}
+
+// ---------- browsers ----------
+function renderPanes(n = view.slots.length) {
+  document.querySelectorAll('.pane').forEach((p) => p.remove());
+  $('stage').classList.toggle('solo', n < 2);
+  const left = Math.ceil(n / 2);
+  for (let i = 0; i < n; i++) {
+    const s = view.slots[i] || { index: i, url: '' };
+    const pane = el('section', 'pane');
+    pane.id = 'pane' + i;
+    const bar = el('div', 'bar');
+    bar.append(el('b'), el('span'));
+    const box = el('div', 'view');
+    const img = el('img');
+    img.alt = '';
+    box.append(img);
+    pane.append(bar, box);
+    $(i < left ? 'wingL' : 'wingR').append(pane);
+    updatePane(s);
+  }
+}
+function updatePane(s) {
+  const pane = $('pane' + s.index);
+  if (!pane) return;
+  pane.classList.toggle('busy', !!s.agent);
+  pane.querySelector('b').textContent = s.agent || 'Browser';
+  pane.querySelector('.bar span').textContent = s.url && s.url !== 'about:blank' ? short(s.url) : view.live ? 'waiting for an agent' : '';
+}
+const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+probe.canvas.width = 16;
+probe.canvas.height = 10;
+// Bright pages are shown as negatives, so the wall stays black.
+async function showPicture(index, url) {
+  const next = new Image();
+  next.src = url;
+  try { await next.decode(); } catch { return false; }
+  const img = document.querySelector(`#pane${index} img`);
+  if (!img) return false;
+  probe.drawImage(next, 0, 0, 16, 10);
+  const d = probe.getImageData(0, 0, 16, 10).data;
+  let sum = 0;
+  for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+  img.classList.toggle('neg', sum / 480 > 128);
+  img.src = url;
+  await img.decode().catch(() => {});
+  return true;
+}
+// Live pictures: one in flight per browser; positions wait for the picture they were measured on.
+const shots = {};
+const shotOf = (i) => (shots[i] ??= { busy: false, again: false, shown: 0, waiting: null, url: '' });
+async function loadShot(index) {
+  const q = shotOf(index);
+  if (!view.live) return;
+  if (q.busy) { q.again = true; return; }
+  q.busy = true;
+  try {
+    const res = await fetch('/frame/' + index);
+    if (res.ok && view.live) {
+      const url = URL.createObjectURL(await res.blob());
+      await showPicture(index, url);
+      if (q.url) URL.revokeObjectURL(q.url);
+      q.url = url;
+      q.shown = Number(res.headers.get('X-Frame'));
+      settle(index);
+    }
+  } catch { /* the next picture will do */ }
+  q.busy = false;
+  if (q.again) { q.again = false; loadShot(index); }
+}
+function settle(index) {
+  const q = shotOf(index);
+  const s = view.slots[index];
+  if (s && q.waiting && q.shown >= q.waiting.n) { s.boxes = q.waiting.boxes; q.waiting = null; }
+}
+
+// ---------- minds ----------
+const minds = {};
+function renderMinds() {
+  $('minds').replaceChildren();
+  for (const r of S.roles) {
+    const box = el('article', 'mind');
+    const head = el('header');
+    const status = el('span');
+    head.append(el('h2', null, r.name), status);
+    const job = el('p', 'job', r.job);
+    const out = el('div', 'out');
+    box.append(head, job, out);
+    $('minds').append(box);
+    minds[r.id] = { box, status, job, out, open: null, role: r };
+    updateMind(r.id);
+  }
+  regroup();
+}
+function updateMind(id) {
+  const m = minds[id];
+  const a = view.agents[id];
+  if (!m || !a) return;
+  m.box.className = 'mind ' + a.status;
+  m.status.textContent = a.status;
+  m.job.textContent = a.tokens ? `${compact(a.tokens)} tokens${a.tools ? `, ${a.tools} ${a.tools === 1 ? 'tool' : 'tools'}` : ''}` : m.role.job;
+}
+function put(id, kind, text) {
+  const m = minds[id];
+  if (!m) return null;
+  const p = el('p', kind, text);
+  m.out.append(p);
+  while (m.out.children.length > 14) m.out.firstChild.remove();
+  return p;
+}
+function addDelta({ id, text }) {
+  const m = minds[id];
+  if (!m) return;
+  if (!m.open) m.open = put(id, 'think', '');
+  m.open.textContent += text;
+}
+function addLog(l) {
+  if (l.role === 'system') { $('now').textContent = l.text; return; }
+  const m = minds[l.role];
+  if (!m) return;
+  if (l.kind === 'think' && m.open) { m.open.textContent = l.text; m.open = null; return; }
+  m.open = null;
+  put(l.role, l.kind, l.text);
+}
+
+// ---------- the swarm inside ----------
+// Dots belong to agents. A working agent pulls most of them in; the core holds what is finished.
 const cv = $('swarm');
 const g = cv.getContext('2d');
-const N = innerWidth < 860 ? 1500 : 3400;
-const P = { x: new Float32Array(N), y: new Float32Array(N), vx: new Float32Array(N), vy: new Float32Array(N), a: new Float32Array(N), z: new Float32Array(N), r: new Float32Array(N), group: new Int8Array(N), d: new Float32Array(N) };
-let W = 0, H = 0, DPR = 1, area = { x: 0, y: 0, w: 1, h: 1 }, word = [], nodes = [];
-const mouse = { x: -999, y: -999 };
-addEventListener('pointermove', (e) => { const r = cv.getBoundingClientRect(); mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; });
-
-function layout() {
-  const stage = $('stage').getBoundingClientRect();
-  const sp = $('space').getBoundingClientRect();
-  W = stage.width;
-  H = stage.height;
+const N = innerWidth < 860 ? 1300 : 2800;
+const P = { x: new Float32Array(N), y: new Float32Array(N), vx: new Float32Array(N), vy: new Float32Array(N), a: new Float32Array(N), z: new Float32Array(N), r: new Float32Array(N), group: new Int8Array(N) };
+for (let i = 0; i < N; i++) { P.a[i] = Math.random() * 6.283; P.z[i] = Math.random() * 2 - 1; P.r[i] = Math.cbrt(Math.random()); }
+let W = 0, H = 0, DPR = 1, area = { x: 0, y: 0, w: 1, h: 1 }, nodes = [];
+function layoutSwarm() {
+  const stage = $('stage'), sp = $('space');
+  W = stage.offsetWidth;
+  H = stage.offsetHeight;
+  if (!W) return;
   DPR = Math.min(2, devicePixelRatio || 1);
   cv.width = Math.round(W * DPR);
   cv.height = Math.round(H * DPR);
-  area = { x: sp.left - stage.left, y: sp.top - stage.top, w: sp.width, h: sp.height };
+  area = { x: sp.offsetLeft, y: sp.offsetTop, w: sp.offsetWidth, h: sp.offsetHeight };
   const cx = area.x + area.w / 2, cy = area.y + area.h / 2;
-  const n = S.roles.length || 7;
   nodes = S.roles.map((r, i) => {
-    const t = -Math.PI / 2 + (i / n) * Math.PI * 2;
-    return { id: r.id, name: r.name, x: cx + Math.cos(t) * area.w * 0.36, y: cy + Math.sin(t) * area.h * 0.36, R: 14, goal: 14 };
+    const t = -Math.PI / 2 + (i / S.roles.length) * Math.PI * 2;
+    return { id: r.id, name: r.name, x: cx + Math.cos(t) * area.w * 0.37, y: cy + Math.sin(t) * area.h * 0.38, R: 14, goal: 14 };
   });
   nodes.push({ id: 'core', name: '', x: cx, y: cy, R: 30, goal: 30 });
-  // sample the name into points
-  const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-  const w = Math.max(1, Math.round(area.w * 0.9)), h = Math.max(1, Math.round(area.h));
-  c.canvas.width = w;
-  c.canvas.height = h;
-  c.textAlign = 'center';
-  c.textBaseline = 'middle';
-  c.font = `800 100px Geist, sans-serif`;
-  c.font = `800 ${Math.min(h * 0.6, (100 * w) / c.measureText('SWARM').width * 0.97)}px Geist, sans-serif`;
-  c.fillText('SWARM', w / 2, h / 2);
-  const px = c.getImageData(0, 0, w, h).data;
-  word = [];
-  for (let y = 0; y < h; y += 3) for (let x = 0; x < w; x += 3) if (px[(y * w + x) * 4 + 3] > 128) word.push([x + area.x + (area.w - w) / 2, y + area.y]);
-  for (let i = word.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [word[i], word[j]] = [word[j], word[i]]; }
 }
-function scatter() {
-  for (let i = 0; i < N; i++) {
-    P.x[i] = Math.random() * W;
-    P.y[i] = Math.random() * H;
-    P.a[i] = Math.random() * Math.PI * 2;
-    P.z[i] = Math.random() * 2 - 1;
-    P.r[i] = Math.cbrt(Math.random());
-  }
+function settleLayout() {
+  layoutSwarm();
+  if (nodes.length) for (let i = 0; i < N; i++) { const c = nodes[nodes.length - 1]; P.x[i] = c.x + Math.cos(P.a[i]) * 8; P.y[i] = c.y + Math.sin(P.a[i]) * 8; P.vx[i] = P.vy[i] = 0; }
+  regroup();
 }
 const WEIGHT = { working: 10, done: 1, waiting: 0.8, failed: 0.5, skipped: 0.25, idle: 0.6 };
-let busy = false;
 function regroup() {
-  busy = S.tasks.some((t) => t.status === 'running');
   if (!nodes.length) return;
-  const w = nodes.map((n) => (n.id === 'core' ? 5 : WEIGHT[(S.agents[n.id] || {}).status] || 0.5));
+  const w = nodes.map((n) => (n.id === 'core' ? 5 : WEIGHT[(view.agents[n.id] || {}).status] || 0.5));
   const total = w.reduce((a, b) => a + b, 0);
   const unit = Math.min(area.w, area.h);
   nodes.forEach((n, i) => { n.goal = unit * (0.03 + 0.16 * Math.sqrt(w[i] / total)); });
@@ -403,34 +560,30 @@ function regroup() {
 // Hooks: the elements each busy browser has on screen, in canvas coordinates.
 function hooks(stage) {
   const out = [];
-  for (const s of S.slots) {
+  const z = stage.width / W || 1; // undo the scale while peeking
+  for (const s of view.slots) {
     if (!s.agentId || !s.boxes || !s.boxes.length) continue;
     const view = document.querySelector(`#pane${s.index} .view`);
     const node = nodes.find((n) => n.id === s.agentId);
     if (!view || !node) continue;
     const r = view.getBoundingClientRect();
-    const k = Math.max(r.width / 1120, r.height / 700); // matches object-fit: cover, top left
-    const ox = r.left - stage.left, oy = r.top - stage.top;
+    const k = Math.max(r.width / 1120, r.height / 700) / z; // matches object-fit: cover, top left
+    const ox = (r.left - stage.left) / z, oy = (r.top - stage.top) / z;
     const boxes = s.boxes
       .map((b) => ({ x: ox + b.x * 1120 * k, y: oy + b.y * 700 * k, w: b.w * 1120 * k, h: b.h * 700 * k, label: b.label, kind: b.kind }))
-      .filter((b) => b.x + b.w < ox + r.width && b.y + b.h < oy + r.height);
+      .filter((b) => b.x + b.w < ox + r.width / z && b.y + b.h < oy + r.height / z);
     if (boxes.length) out.push({ node, boxes });
   }
   return out;
 }
 
 const bins = [[], [], []];
-let lastT = 0;
-function frame(now) {
-  requestAnimationFrame(frame);
-  if (STILL && now - lastT < 500) return;
-  lastT = now;
-  tickCounters();
+function drawSwarm(now) {
   const t = now / 1000;
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
   g.clearRect(0, 0, W, H);
 
-  if (busy) {
+  {
     const stage = $('stage').getBoundingClientRect();
     const core = nodes[nodes.length - 1];
     g.lineWidth = 1;
@@ -486,10 +639,10 @@ function frame(now) {
   for (const n of nodes) n.R += (n.goal - n.R) * 0.05;
   for (let i = 0; i < N; i++) {
     let tx, ty, depth = 0.6, pull = 0.02;
-    if (busy) {
+    {
       const n = nodes[P.group[i]];
       if (!n) continue;
-      const on = (S.agents[n.id] || {}).status === 'working';
+      const on = (view.agents[n.id] || {}).status === 'working';
       const spin = t * (on ? 1.5 : 0.35) + P.a[i];
       const ring = Math.sqrt(1 - P.z[i] * P.z[i]);
       const rad = n.R * (0.72 + 0.28 * P.r[i]) * (on ? 1 + 0.16 * Math.sin(t * 5 + P.a[i] * 3 + P.z[i] * 6) : 1);
@@ -499,22 +652,10 @@ function frame(now) {
       ty = n.y + (P.z[i] * Math.cos(tilt) - zx * Math.sin(tilt)) * rad;
       depth = (zx + 1) / 2;
       pull = 0.035;
-    } else if (word.length) {
-      const q = word[i % word.length];
-      tx = q[0] + Math.sin(t * 0.9 + P.a[i] * 4) * 1.6;
-      ty = q[1] + Math.cos(t * 0.8 + P.a[i] * 5) * 1.6;
-      if (i % 14 === 0) { // strays circling the formation
-        const s = t * (0.1 + P.r[i] * 0.16) + P.a[i];
-        tx = area.x + area.w / 2 + Math.cos(s) * area.w * (0.3 + 0.2 * P.r[i]);
-        ty = area.y + area.h / 2 + Math.sin(s * 1.3) * area.h * (0.3 + 0.18 * P.r[i]);
-      }
-      depth = 0.35 + 0.65 * P.r[i];
-    } else continue;
+    }
     if (STILL) { P.x[i] = tx; P.y[i] = ty; } else {
       P.vx[i] = (P.vx[i] + (tx - P.x[i]) * pull) * 0.8;
       P.vy[i] = (P.vy[i] + (ty - P.y[i]) * pull) * 0.8;
-      const mx = P.x[i] - mouse.x, my = P.y[i] - mouse.y, m2 = mx * mx + my * my;
-      if (m2 < 4900) { const f = (1 - m2 / 4900) * 2.6 / (Math.sqrt(m2) + 0.1); P.vx[i] += mx * f; P.vy[i] += my * f; }
       P.x[i] += P.vx[i];
       P.y[i] += P.vy[i];
     }
@@ -526,13 +667,13 @@ function frame(now) {
     for (const i of bins[k]) g.fillRect(P.x[i], P.y[i], size, size);
   });
 
-  if (busy) {
+  {
     g.font = '500 12px "Geist Mono", monospace';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     for (const n of nodes) {
       if (!n.name) continue;
-      const on = (S.agents[n.id] || {}).status === 'working';
+      const on = (view.agents[n.id] || {}).status === 'working';
       const y = Math.min(area.y + area.h - 8, n.y + n.R * 1.2 + 14);
       const w = g.measureText(n.name).width + 12;
       g.fillStyle = on ? '#fff' : '#000';
@@ -543,72 +684,203 @@ function frame(now) {
   }
 }
 
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (STILL && now % 500 > 40) return;
+  tickCounters();
+  drawMap(now);
+  if (view.state !== 'closed') drawSwarm(now);
+}
+
+// ---------- dossier ----------
+async function showDossier(id) {
+  $('dossier').hidden = false;
+  const t = await fetch('/api/tasks/' + id).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const meta = $('dMeta');
+  const body = $('dBody');
+  meta.replaceChildren();
+  body.replaceChildren();
+  document.querySelector('.close').href = '#run-' + id;
+  if (!t) { $('dTitle').textContent = 'That run was not found'; return; }
+  $('dTitle').textContent = name(t);
+  const add = (text, href) => {
+    const li = el('li');
+    if (href) { const a = el('a', null, text); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; li.append(a); } else li.textContent = text;
+    meta.append(li);
+  };
+  add(`${t.status}, ${modelName(t.model)}, ${compact(t.tokens)} tokens`);
+  if (t.summoner) add('summoned by ' + t.summoner);
+  if (t.repo) add(`${t.repo}${t.repoLicence ? ` (${t.repoLicence})` : ''}`, 'https://github.com/' + t.repo);
+  if (t.fork) add('fork: ' + t.fork, 'https://github.com/' + t.fork);
+  if (/^https?:\/\//.test(t.target)) add('open target', t.target);
+  const doc = el('div', 'doc');
+  if (t.dossier) doc.innerHTML = md(t.dossier);
+  else doc.append(el('p', null, t.status === 'failed' ? 'This run failed: ' + (t.error || 'unknown error') : 'The swarm is still on this. The dossier appears here when the Scribe finishes.'));
+  body.append(doc);
+  const have = S.roles.filter((r) => t.findings[r.id] || (t.agents[r.id] && t.agents[r.id].note));
+  if (have.length) body.append(el('h2', 'found', 'What each agent found'));
+  for (const r of have) {
+    const d = el('details');
+    const sum = el('summary');
+    sum.append(el('span', null, r.name), el('span', null, t.agents[r.id] ? t.agents[r.id].status : ''));
+    const inner = el('div', 'doc');
+    inner.innerHTML = md(t.findings[r.id] || t.agents[r.id].note);
+    d.append(sum, inner);
+    body.append(d);
+  }
+}
+
+// ---------- what it has learned ----------
+const L = { data: null, kind: 'all' };
+const KIND = { all: 'Everything', style: 'Style', interface: 'Interface', prompting: 'Prompting', mechanics: 'Mechanics', code: 'Code' };
+async function showLearned() {
+  $('learned').hidden = false;
+  L.data = await fetch('/api/learned').then((r) => r.json()).catch(() => null);
+  renderLearned();
+}
+const source = (id) => {
+  const t = S.tasks.find((x) => x.id === id);
+  const box = el('p');
+  if (!t) return box;
+  const a = el('a', null, name(t));
+  a.href = '#run-' + t.id;
+  box.append('Learned from ', a);
+  return box;
+};
+function renderLearned() {
+  const body = $('lbody');
+  if (!L.data) { body.replaceChildren(el('p', 'empty', 'Could not load the lessons. Reload to try again.')); return; }
+  const q = $('find').value.trim().toLowerCase();
+  const styles = L.data.styles.map((s) => ({ kind: 'style', at: s.at, taskId: s.taskId, sheet: s, hay: JSON.stringify(s).toLowerCase() }));
+  const all = [...L.data.lessons.map((l) => ({ ...l, hay: `${l.title} ${l.content} ${l.tags}`.toLowerCase() })), ...styles].sort((a, b) => b.at - a.at);
+  $('kinds').replaceChildren(...Object.entries(KIND).map(([k, label]) => {
+    const b = el('button', null, `${label} ${k === 'all' ? all.length : all.filter((x) => x.kind === k).length}`);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(L.kind === k));
+    b.onclick = () => { L.kind = k; renderLearned(); };
+    return b;
+  }));
+  const list = all.filter((x) => (L.kind === 'all' || x.kind === L.kind) && (!q || x.hay.includes(q)));
+  if (!list.length) { body.replaceChildren(el('p', 'empty', q ? 'Nothing matches that search.' : 'Nothing here yet. Each finished swarm adds to it.')); return; }
+  body.replaceChildren(...list.slice(0, 250).map((x) => {
+    const row = el('article', 'lesson');
+    const mid = el('div');
+    if (x.sheet) {
+      const s = x.sheet;
+      mid.append(el('h2', null, `How ${s.host} looks`));
+      const sw = el('div', 'swatches');
+      s.background.forEach((c) => { const i = el('i'); i.style.background = c.v; i.style.flex = String(Math.max(0.04, c.share)); i.title = `${c.v}, ${Math.round(c.share * 100)}% of the area`; sw.append(i); });
+      const dl = el('dl', 'spec');
+      const add = (k, v) => v && dl.append(el('dt', null, k), el('dd', null, v));
+      add('Surfaces', s.background.map((c) => c.v).join('  '));
+      add('Text', s.text.map((c) => c.v).join('  '));
+      add('Typefaces', s.fonts.map((f) => f.v).join(', '));
+      add('Sizes', s.sizes.map((f) => f.v).join(', '));
+      add('Corners', s.radii.length ? s.radii.map((f) => f.v).join(', ') : 'square');
+      mid.append(sw, dl);
+    } else mid.append(el('h2', null, x.title), el('p', 'text', x.content));
+    row.append(el('p', null, x.sheet ? 'Style, measured' : KIND[x.kind] + (x.role ? ` for the ${x.role}` : '')), mid, source(x.taskId));
+    return row;
+  }));
+}
+$('find').addEventListener('input', renderLearned);
+$('download').addEventListener('click', async () => {
+  const res = await fetch('/api/dataset', { headers: { 'x-admin-key': $('key').value } }).catch(() => null);
+  if (!res || !res.ok) { $('download').textContent = 'Enter your summon key on the home page first'; return; }
+  const a = el('a');
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = 'swarm-dataset.jsonl';
+  a.click();
+  $('download').textContent = 'Download the dataset';
+});
+
+// ---------- where we are ----------
+function route() {
+  const [, page, id] = location.hash.match(/^#(run|dossier|learned)(?:-([a-f0-9]+))?$/) || [];
+  $('dossier').hidden = page !== 'dossier';
+  $('learned').hidden = page !== 'learned';
+  if (page === 'run' || page === 'dossier') dive(id, 'open');
+  else surface();
+  if (page === 'dossier') showDossier(id);
+  if (page === 'learned') showLearned();
+}
+addEventListener('hashchange', route);
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (location.hash.startsWith('#dossier')) location.hash = '#run-' + view.id;
+  else if (location.hash) location.hash = '';
+  else surface();
+});
+
+// ---------- summon ----------
+try { $('key').value = localStorage.getItem('swarmKey') || ''; } catch { /* storage unavailable */ }
+$('summon').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const key = $('key').value;
+  try { localStorage.setItem('swarmKey', key); } catch { /* storage unavailable */ }
+  try {
+    const res = await fetch('/api/summon', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': key },
+      body: JSON.stringify({ target: $('target').value, note: $('note').value, model: $('model').value }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) return notice(j.error || 'The summon was not accepted. Try again.');
+    $('target').value = '';
+    $('note').value = '';
+    renderTop();
+  } catch {
+    notice('Could not reach the server. Check it is running, then summon again.');
+  }
+});
+
 // ---------- live ----------
 const ON = {
-  log: addLog,
-  delta: addDelta,
-  agent(a) { S.agents[a.id] = a; updateMind(a.id); regroup(); },
+  log(l) { S.log.push(l); if (S.log.length > 300) S.log.shift(); if (view.live && l.taskId === view.id) addLog(l); },
+  delta(d) { if (view.live) addDelta(d); },
+  agent(a) { S.agents[a.id] = a; if (view.live && a.taskId === view.id) { view.agents[a.id] = a; updateMind(a.id); regroup(); } },
   task(t) {
     const i = S.tasks.findIndex((x) => x.id === t.id);
     if (i >= 0) S.tasks[i] = t; else S.tasks.push(t);
-    const day = new Date().toISOString().slice(0, 10);
-    S.config.runsToday = Math.max(S.config.runsToday || 0, S.tasks.filter((x) => x.startedAt && new Date(x.startedAt).toISOString().slice(0, 10) === day).length);
     renderTasks();
-    regroup();
-    if (openId === t.id && (t.status === 'done' || t.status === 'failed')) showDossier(t.id);
+    if (view.id !== t.id || view.state === 'closed') return;
+    if (t.status === 'running' && !view.live) loadView(t); // it has just started
+    else if (t.status !== 'running') view.live = false;
+    heading(t);
   },
-  browser(s) { const i = S.slots.findIndex((x) => x.index === s.index); if (i < 0) return;
-    if (!REPLAY && s.boxes.length) {
-      const q = (shots[s.index] ??= { busy: false, again: false, shown: 0, waiting: null, url: '' });
-      q.waiting = { n: s.n, boxes: s.boxes };
-      s.boxes = [];
-      S.slots[i] = s;
-      settle(s.index);
-    } else S.slots[i] = s;
-    updatePane(s);
+  browser(s) {
+    S.slots[s.index] = s;
+    if (!view.live) return;
+    const mine = { ...s, boxes: [] };
+    view.slots[s.index] = mine;
+    if (s.boxes.length) { shotOf(s.index).waiting = { n: s.n, boxes: s.boxes }; settle(s.index); }
+    updatePane(mine);
   },
-  shot(x) { loadShot(x.index); },
+  shot(x) { if (view.live && view.state !== 'closed') loadShot(x.index); },
   brain(b) { S.brainCount = b.count; },
+  styles(s) { S.styleCount = s.count; },
   stats(s) { S.stats = s; },
 };
-
 let booted = false;
-async function load(data) {
-  Object.assign(S, data || (await (await fetch('/api/state')).json()));
+async function load() {
+  Object.assign(S, await (await fetch('/api/state')).json());
   renderTop();
-  renderPanes();
-  renderMinds();
   renderTasks();
-  S.log.forEach(addLog);
-  if (!booted) {
-    booted = true;
-    await Promise.race([document.fonts.load('800 100px Geist'), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
-    layout();
-    scatter();
-    new ResizeObserver(() => { layout(); regroup(); }).observe($('stage'));
-    requestAnimationFrame(frame);
-  } else layout();
-  regroup();
+  if (booted) return;
+  booted = true;
+  await Promise.race([document.fonts.load('800 100px Geist'), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
+  makeSeats(Math.max(1600, Math.ceil(S.tasks.length * 1.1)));
+  layoutMap();
+  new ResizeObserver(layoutMap).observe(map);
+  new ResizeObserver(() => { layoutSwarm(); regroup(); }).observe($('stage'));
+  requestAnimationFrame(frame);
 }
 function connect() {
   const es = new EventSource('/api/stream');
-  for (const [name, fn] of Object.entries(ON)) es.addEventListener(name, (e) => fn(JSON.parse(e.data)));
+  for (const [type, fn] of Object.entries(ON)) es.addEventListener(type, (e) => fn(JSON.parse(e.data)));
   let down = false;
   es.onerror = () => { down = true; };
   es.onopen = () => { if (down) { down = false; load().catch(() => {}); } };
 }
-async function replay() {
-  for (;;) {
-    await load(structuredClone(REPLAY.state));
-    const start = performance.now();
-    for (const [at, type, data] of REPLAY.events) {
-      const wait = at - (performance.now() - start);
-      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      if (type === 'frame') { const img = document.querySelector(`#pane${data[0]} img`); if (img) { img.src = `f/${data[1]}.jpg`; img.classList.toggle('neg', !!data[2]); } } else ON[type](structuredClone(data));
-    }
-    await new Promise((r) => setTimeout(r, 9000));
-    while (openId) await new Promise((r) => setTimeout(r, 1000));
-  }
-}
-
-(REPLAY ? Promise.resolve(replay()) && Promise.resolve() : load().then(connect)).then(route).catch(() => notice('Could not load the swarm. Check the server is running, then reload.'));
+load().then(() => { connect(); route(); }).catch((e) => { console.error(e); notice('Could not load the swarm. Check the server is running, then reload.'); });

@@ -2,11 +2,21 @@
 import Anthropic from '@anthropic-ai/sdk';
 
 export const MODEL = process.env.SWARM_MODEL || 'claude-sonnet-5-6';
+export const MODELS = [...new Set([MODEL, 'claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'])];
 export const mock = process.env.SWARM_MOCK === '1'; // tests only: scripted model, real browsers
 export const live = !mock && !!process.env.ANTHROPIC_API_KEY;
 const MAX_STEPS = Math.max(3, Number(process.env.AGENT_MAX_STEPS || 12));
 
 const client = live ? new Anthropic() : null;
+
+// Each step resends the conversation so far. Marking its end as cacheable means the repeat is
+// read back at the cheaper cached rate instead of being paid for in full every time.
+function cached(messages) {
+  const last = messages[messages.length - 1];
+  const blocks = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content;
+  const marked = blocks.map((b, i) => (i === blocks.length - 1 ? { ...b, cache_control: { type: 'ephemeral' } } : b));
+  return [...messages.slice(0, -1), { ...last, content: marked }];
+}
 
 // Anthropic's hosted web search, alongside the swarm's own browsers. Dropped automatically
 // if the API rejects the tool version (set WEB_SEARCH_TOOL to change or "off" to disable).
@@ -53,11 +63,12 @@ async function mockCreate({ system, tools, messages }, onDelta) {
   if (turn < 3 && has('browser_open') && pages.length) {
     return use('browser_open', { url: pages[(start + turn) % pages.length] }, `Scripted step ${turn + 1}. Opening the next page to read its headings, links and controls before deciding where to go.`);
   }
-  if (has('brain_save') && turn < 4) return use('brain_save', { title: `${role} test pattern`, content: 'Scripted test note.', tags: ['test'] }, 'Scripted step. Saving a reusable pattern to the brain so a later run can start from it.');
+  if (role === 'Learner' && turn < 4) return use('brain_save', { kind: ['style', 'interface', 'prompting', 'mechanics'][turn], title: `Scripted ${['style', 'interface', 'prompting', 'mechanics'][turn]} lesson`, content: 'A scripted note from the test model, standing in for a real lesson.' }, 'Scripted step. Turning this run into a lesson.');
+  if (has('brain_save') && turn < 4) return use('brain_save', { kind: 'code', title: `${role} test pattern`, content: 'Scripted test note.', tags: ['test'] }, 'Scripted step. Saving a reusable pattern to the brain so a later run can start from it.');
   return use('finish', { report: '## Scripted test report\n\n- This run used the **test model**, not a real one.\n- The browser activity on the wall was real.' }, 'Scripted step. Enough gathered here, so writing up the findings and handing them to the rest of the swarm.');
 }
 
-export async function runAgent({ system, prompt, tools, handlers, onLog, onDelta = () => {}, onUsage = () => {}, useWebSearch = false }) {
+export async function runAgent({ model = MODEL, system, prompt, tools, handlers, onLog, onDelta = () => {}, onUsage = () => {}, useWebSearch = false }) {
   if (!live && !mock) throw new Error('No model key: set ANTHROPIC_API_KEY');
   const messages = [{ role: 'user', content: prompt }];
   const defs = [...tools, FINISH_TOOL];
@@ -71,7 +82,7 @@ export async function runAgent({ system, prompt, tools, handlers, onLog, onDelta
       if (Array.isArray(tail.content)) tail.content.push(note);
     }
     const request = {
-      model: MODEL,
+      model,
       max_tokens: 4096,
       system,
       messages,
@@ -83,7 +94,7 @@ export async function runAgent({ system, prompt, tools, handlers, onLog, onDelta
     try {
       if (mock) res = await mockCreate(request, onDelta);
       else {
-        const stream = client.messages.stream(request);
+        const stream = client.messages.stream({ ...request, messages: cached(messages) });
         stream.on('text', onDelta);
         res = await stream.finalMessage();
       }

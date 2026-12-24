@@ -34,35 +34,13 @@ try {
   await page.fill('#key', 'testkey');
   await sleep(2500);
   await page.screenshot({ path: '/tmp/swarm-idle.png' });
-  // record the session (events plus browser frames) for the standalone preview
-  const rec = { state: await (await fetch(base + '/api/state')).json(), events: [], frames: [] };
-  let t0 = 0;
-  const stop = new AbortController();
-  (async () => {
-    const res = await fetch(base + '/api/stream', { signal: stop.signal });
-    let buf = '';
-    for await (const c of res.body) {
-      buf += Buffer.from(c).toString();
-      let i;
-      while ((i = buf.indexOf('\n\n')) >= 0) {
-        const m = /^event: (.*)\ndata: (.*)$/s.exec(buf.slice(0, i));
-        buf = buf.slice(i + 2);
-        if (m) rec.events.push([Date.now() - t0, m[1], JSON.parse(m[2])]);
-      }
-    }
-  })().catch(() => {});
-  const last = {};
-  const grab = setInterval(async () => {
-    for (const i of [0, 1, 2]) {
-      const b = Buffer.from(await (await fetch(`${base}/frame/${i}`)).arrayBuffer()).toString('base64');
-      if (b !== last[i]) { last[i] = b; rec.events.push([Date.now() - t0, 'frame', [i, rec.frames.push(b) - 1]]); }
-    }
-  }, 90);
-  await sleep(300);
-  t0 = Date.now();
   await page.click('#summon button');
-  await sleep(6500);
-  await page.screenshot({ path: '/tmp/swarm-running.png' });
+  await page.waitForSelector('#latest a');
+  await sleep(1200);
+  await page.screenshot({ path: '/tmp/map-running.png' });
+  await page.click('#latest a');
+  await sleep(5200);
+  await page.screenshot({ path: '/tmp/inside-live.png' });
   const onTarget = (s) => s.url.includes('4010') && s.title.includes('Honeypot') && s.boxes.length > 2;
   let mid;
   for (let i = 0; i < 25; i++) { mid = await (await fetch(base + '/api/state')).json(); if (mid.slots.some(onTarget)) break; await sleep(200); }
@@ -76,20 +54,50 @@ try {
   check('dossier written', !!t.dossier);
   check('reader/forker skipped without repo', t.agents.reader.status === 'skipped' && t.agents.forker.status === 'skipped');
   check('brain grew', done.brainCount >= 2, String(done.brainCount));
-  clearInterval(grab);
-  stop.abort();
-  rec.task = t;
-  if (process.env.RECORD) fs.writeFileSync(process.env.RECORD, JSON.stringify(rec));
   check('telemetry counted', done.stats.pages >= 9 && done.stats.tokensIn > 0 && done.stats.tools >= 9, JSON.stringify(done.stats));
-  check('model text streamed live', rec.events.filter((e) => e[1] === 'delta').length > 50);
-  await page.click('.run');
-  await sleep(800);
-  await page.screenshot({ path: '/tmp/swarm-dossier.png' });
-  await page.goto(base + '/#', { waitUntil: 'domcontentloaded' });
-  await page.keyboard.press('Escape');
+  check('run keeps its own totals', t.tokens > 0 && t.pages >= 9 && t.model === 'claude-sonnet-5-6', `${t.tokens} tokens, ${t.pages} pages`);
+  const pics = t.recording.events.filter((e) => e[1] === 'browser' && e[2].shot != null);
+  check('run recorded', pics.length >= 9 && t.recording.events.length > 40, `${pics.length} pictures, ${t.recording.events.length} events`);
+  check('recorded picture served', (await fetch(`${base}/runs/${t.id}/${pics[0][2].shot}.jpg`)).headers.get('content-type') === 'image/jpeg');
+  check('bad picture paths refused', (await fetch(`${base}/runs/..%2f..%2f/1.jpg`)).status === 404);
+  const learned = await (await fetch(base + '/api/learned')).json();
+  check('lessons and measured styles saved', learned.lessons.length >= 4 && learned.styles[0].background[0].v.startsWith('#') && learned.styles[0].fonts.length > 0, JSON.stringify(learned.styles[0]).slice(0, 160));
+  check('dataset needs the key', (await fetch(base + '/api/dataset')).status === 401);
+  const lines = (await (await fetch(base + '/api/dataset', { headers: { 'x-admin-key': 'testkey' } })).text()).trim().split('\n').map(JSON.parse);
+  check('dataset is one record per line', lines.length >= 6 && lines.every((l) => l.type));
+
+  await page.click('#back');
+  await sleep(1500);
+  await page.screenshot({ path: '/tmp/map-one.png' });
+  // hover the lit dot: it should open, play back, and close again when the pointer leaves
+  const dot = await page.evaluate(() => { const q = seatOf(S.tasks[0]); const r = map.getBoundingClientRect(); return { x: q.x + r.left, y: q.y + r.top }; });
+  await page.mouse.move(dot.x + 60, dot.y + 60);
+  await page.mouse.move(dot.x, dot.y, { steps: 6 });
+  await sleep(420);
+  await page.screenshot({ path: '/tmp/dive.png' });
+  await sleep(4200);
+  await page.screenshot({ path: '/tmp/peek.png' });
+  check('hover opens the swarm', await page.evaluate(() => view.state === 'peek' && !view.live && view.slots.some((x) => x.boxes.length > 0 || x.url)));
+  await page.mouse.move(3, 940);
+  await sleep(700);
+  check('leaving closes it', await page.evaluate(() => view.state === 'closed' && document.getElementById('inside').hidden));
+  await page.mouse.move(dot.x, dot.y, { steps: 6 });
+  await sleep(500);
+  await page.mouse.click(dot.x, dot.y);
+  await sleep(6500);
+  check('click steps inside', await page.evaluate(() => view.state === 'open' && location.hash.startsWith('#run-')));
+  await page.screenshot({ path: '/tmp/inside-playback.png' });
+  await page.click('#vDossier');
+  await sleep(700);
+  await page.screenshot({ path: '/tmp/dossier.png' });
+  await page.goto(base + '/#learned');
+  await sleep(700);
+  await page.screenshot({ path: '/tmp/learned.png' });
+  await page.goto(base + '/#');
   await page.setViewportSize({ width: 390, height: 844 });
-  await sleep(800);
-  await page.screenshot({ path: '/tmp/swarm-mobile.png' });
+  await sleep(1500);
+  await page.screenshot({ path: '/tmp/mobile.png' });
+  check('no sideways scroll on a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   check('no page errors', errors.length === 0, errors.join(' | '));
   await browser.close();
 } catch (e) {

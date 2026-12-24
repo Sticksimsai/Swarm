@@ -2,10 +2,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { db, bus, recentLog, taskSummary } from './store.js';
+import { db, bus, recentLog, taskSummary, loadRun, runDir, lessonCount, KINDS } from './store.js';
 import { slots, startBrowsers, stopBrowsers, browserError } from './browsers.js';
 import * as browsers from './browsers.js';
-import { MODEL, live, mock } from './agent.js';
+import { MODEL, MODELS, live, mock } from './agent.js';
 import { ROLES, agents, config, enqueue, startQueue, runsToday } from './orchestrator.js';
 import { forkEnabled } from './github.js';
 import { startListener, xListening, xReplyEnabled, xSearchEnabled, xHandle } from './x.js';
@@ -27,6 +27,7 @@ function snapshot() {
     config: {
       mode: mock ? 'test' : live ? 'live' : 'no-key',
       model: MODEL,
+      models: MODELS,
       browsers: slots.length,
       browserError: browsers.browserError,
       xListening,
@@ -43,10 +44,10 @@ function snapshot() {
     roles: ROLES.map((r) => ({ id: r.id, name: r.name, job: r.job })),
     agents,
     slots: slots.map((s) => s.meta()),
-    tasks: db.tasks.slice(-60).map(taskSummary),
+    tasks: db.tasks.map(taskSummary),
     stats: db.stats,
-    brainCount: db.brain.length,
-    brainRecent: db.brain.slice(-6).reverse().map((b) => ({ title: b.title, at: b.at })),
+    brainCount: lessonCount(),
+    styleCount: db.styles.length,
     log: recentLog(),
   };
 }
@@ -56,7 +57,33 @@ app.get('/api/state', (_req, res) => res.json(snapshot()));
 app.get('/api/tasks/:id', (req, res) => {
   const t = db.tasks.find((x) => x.id === req.params.id);
   if (!t) return res.status(404).json({ error: 'Not found' });
-  res.json({ ...taskSummary(t), note: t.note, context: t.context, repoLicence: t.repoLicence || null, findings: t.findings || {}, dossier: t.dossier || null });
+  const detail = t.findings ? { findings: t.findings, dossier: t.dossier || null, styles: t.styles || [], recording: null } : loadRun(t.id);
+  res.json({ ...taskSummary(t), note: t.note, context: t.context, repoLicence: t.repoLicence || null, ...detail });
+});
+
+// Pictures from a run's recording.
+app.get('/runs/:id/:shot.jpg', (req, res) => {
+  if (!/^[a-f0-9]+$/.test(req.params.id) || !/^\d+$/.test(req.params.shot)) return res.status(404).end();
+  res.sendFile(`${req.params.shot}.jpg`, { root: path.resolve(runDir(req.params.id)), maxAge: '1y', immutable: true }, (e) => e && !res.headersSent && res.status(404).end());
+});
+
+const lesson = (b) => ({ id: b.id, kind: b.kind, role: b.role || null, title: b.title, content: b.content, tags: b.tags, taskId: b.taskId, at: b.at });
+
+app.get('/api/learned', (_req, res) => {
+  res.json({
+    kinds: KINDS,
+    lessons: db.brain.filter((b) => b.kind !== 'dossier').slice(-600).reverse().map(lesson),
+    styles: db.styles.slice(-300).reverse(),
+  });
+});
+
+// The whole database, one JSON record per line.
+app.get('/api/dataset', (req, res) => {
+  if (!keyOk(req.get('x-admin-key'))) return res.status(401).json({ error: 'The dataset needs the summon key' });
+  res.set('Content-Type', 'application/x-ndjson');
+  for (const s of db.styles) res.write(JSON.stringify({ type: 'style', source: 'measured in the browser', ...s }) + '\n');
+  for (const b of db.brain) res.write(JSON.stringify({ type: b.kind === 'dossier' ? 'dossier' : 'lesson', source: 'written by the model', model: (db.tasks.find((t) => t.id === b.taskId) || {}).model || null, ...lesson(b) }) + '\n');
+  res.end();
 });
 
 function keyOk(given) {
@@ -70,10 +97,10 @@ app.post('/api/summon', (req, res) => {
   if (!OPEN_SUMMON && !keyOk(req.get('x-admin-key'))) {
     return res.status(ADMIN_KEY ? 401 : 403).json({ error: ADMIN_KEY ? 'Wrong summon key' : 'Manual summons are off until ADMIN_KEY is set' });
   }
-  const { target, note } = req.body || {};
+  const { target, note, model } = req.body || {};
   if (typeof target !== 'string' || !target.trim()) return res.status(400).json({ error: 'Give the swarm a target: a link or a project name' });
   try {
-    const task = enqueue({ source: 'manual', target, note: typeof note === 'string' ? note : '' });
+    const task = enqueue({ source: 'manual', target, model, note: typeof note === 'string' ? note : '' });
     res.json({ ok: true, task: taskSummary(task) });
   } catch (e) {
     res.status(429).json({ error: e.message });
