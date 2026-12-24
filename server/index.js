@@ -7,7 +7,8 @@ import { db, bus, recentLog, taskSummary, loadRun, runDir, lessonCount, publicSt
 import { slots, startBrowsers, stopBrowsers, browserError } from './browsers.js';
 import * as browsers from './browsers.js';
 import { MODEL, live, mock } from './agent.js';
-import { ROLES, agents, publicAgent, config, enqueue, startQueue, runsToday } from './orchestrator.js';
+import { ROLES, agents, publicAgent, config, enqueue, rebuild, startQueue, runsToday } from './orchestrator.js';
+import { readBuild, dress, HEADERS } from './build.js';
 import { forkEnabled } from './github.js';
 import { startListener, xListening, xReplyEnabled, xSearchEnabled, xHandle } from './x.js';
 
@@ -27,12 +28,13 @@ const page = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replace('h
 const SITE = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
 app.get(['/', '/index.html'], (_req, res) => res.set('Cache-Control', 'no-cache').type('html').send(page.replaceAll('content="/og.png"', `content="${SITE}/og.png"`)));
 
-app.use(express.static(PUBLIC, { maxAge: 0, setHeaders: (res, file) => { if (file.endsWith('.woff2')) res.set('Cache-Control', 'public, max-age=31536000'); } }));
+app.use(express.static(PUBLIC, { maxAge: 0, setHeaders: (res, file) => { if (file.endsWith('.woff2')) res.set({ 'Cache-Control': 'public, max-age=31536000', 'Access-Control-Allow-Origin': '*' }); } }));
 
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
 function snapshot() {
   return {
+    now: Date.now(),
     config: {
       mode: mock ? 'test' : live ? 'live' : 'no-key',
       browsers: slots.length,
@@ -83,12 +85,11 @@ app.get('/api/database', (_req, res) => res.json({ kinds: KINDS, ...database() }
 app.get('/builds/:id', (req, res) => {
   if (!/^[a-f0-9]+$/.test(req.params.id)) return res.status(404).end();
   res.set({
-    'Content-Security-Policy': "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'",
+    ...HEADERS,
     'X-Robots-Tag': 'noindex',
-    'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'no-cache',
   });
-  res.type('html').sendFile('build.html', { root: path.resolve(runDir(req.params.id)) }, (e) => e && !res.headersSent && res.status(404).type('text').send('No build here'));
+  try { res.type('html').send(dress(readBuild(req.params.id))); } catch { res.status(404).type('text').send('No build here'); }
 });
 
 // The whole database, one JSON record per line.
@@ -118,6 +119,16 @@ app.post('/api/summon', (req, res) => {
     res.json({ ok: true, task: taskSummary(task) });
   } catch (e) {
     res.status(429).json({ error: e.message });
+  }
+});
+
+// Make a finished swarm's build out again from what it already found.
+app.post('/api/tasks/:id/rebuild', (req, res) => {
+  if (!OPEN_SUMMON && !keyOk(req.get('x-admin-key'))) return res.status(401).json({ error: 'Enter your summon key on the home page first' });
+  try {
+    res.json({ ok: true, task: taskSummary(rebuild(req.params.id)) });
+  } catch (e) {
+    res.status(409).json({ error: e.message });
   }
 });
 

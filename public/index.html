@@ -49,7 +49,16 @@
   <div class="desk" id="desk">
     <div class="window" id="window">
       <div class="chrome"><div id="tabs" class="tabs" role="group" aria-label="Browsers"></div><p id="addr"></p></div>
-      <div class="screen" id="screen"><img id="pic" alt="The page this swarm's browser has open"><p id="blank"></p></div>
+      <div class="screen" id="screen"><img id="pic" alt="The page this swarm's browser has open"><p id="blank"></p>
+        <div class="card" id="card" hidden><p id="cardVerb"></p><p id="cardWhat"></p></div>
+        <div class="writer" id="writer" hidden><div id="written"></div></div>
+      </div>
+      <div class="doing" id="doing">
+        <span id="doer"></span>
+        <p><span id="verb"></span> <b id="what"></b></p>
+        <span id="when"></span>
+        <div class="track" id="track" hidden></div>
+      </div>
     </div>
     <canvas id="fly" aria-hidden="true"></canvas>
     <aside class="rail" id="rail" aria-label="Active work">

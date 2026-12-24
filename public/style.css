@@ -104,6 +104,36 @@ ul, ol, dl, dd, p { margin: 0; padding: 0; list-style: none; }
 .screen img { display: block; width: 100%; height: 100%; }
 .screen img:not([src]) { display: none; }
 #blank { position: absolute; inset: auto 0 20%; text-align: center; color: var(--g1); font: 16px/1.5 var(--sans); padding: 0 24px; }
+/* the line saying what is happening, always in the same place */
+.doing { flex: none; position: relative; height: 58px; display: flex; align-items: center; gap: 16px; padding: 0 16px; background: #000; border-top: 1px solid #4a4a4a; }
+#doer { flex: none; background: var(--w); color: var(--k); font: 600 13px var(--mono); padding: 5px 9px; }
+#doer:empty { display: none; }
+.doing p { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 18px/1.3 var(--sans); color: #c9c9c9; }
+.doing p b { font-weight: 600; color: var(--w); }
+#when { flex: none; color: var(--g1); font-variant-numeric: tabular-nums; }
+#when.live-now { color: var(--w); }
+#when.live-now::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--w); animation: caret 1.2s steps(1) infinite; }
+.track { position: absolute; inset: -1px 0 auto; height: 3px; background: #3a3a3a; }
+.track i { position: absolute; inset: 0; background: var(--w); transform-origin: 0 0; transform: scaleX(0); }
+.track b { position: absolute; top: 0; width: 3px; height: 3px; background: #000; }
+/* steps that are not a web page still show on the screen */
+.screen img { transition: filter 0.25s; }
+.screen.covered img { filter: brightness(0.3); }
+.card { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 0 9%; text-align: center; }
+#cardVerb { font: 400 clamp(15px, 1.5vw, 21px)/1.3 var(--sans); color: #d0d0d0; }
+#cardWhat { font: 600 clamp(20px, 2.7vw, 42px)/1.15 var(--sans); letter-spacing: -0.02em; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.writer { position: absolute; inset: 7% 13% 0; background: #000; border: 1px solid #6a6a6a; border-bottom: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding: 0 28px 26px; }
+#written { flex: none; font: 13.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: #e8e8e8; }
+#written::after { content: ''; display: inline-block; width: 8px; height: 15px; vertical-align: -2px; background: currentColor; animation: caret 0.9s steps(1) infinite; }
+.writer.paper { background: #fff; color-scheme: light; padding: 0 max(28px, 8%) 34px; }
+.paper #written { font: 17px/1.55 var(--sans); white-space: normal; color: #000; }
+.paper h1 { font: 600 28px/1.15 var(--sans); letter-spacing: -0.02em; margin: 18px 0 10px; }
+.paper h2, .paper h3 { font: 600 20px/1.25 var(--sans); margin: 16px 0 6px; }
+.paper p, .paper ul { margin: 0 0 9px; }
+.paper li { margin-left: 20px; list-style: square; }
+.redo { background: var(--k); color: var(--w); border: 0; font: 500 12.5px var(--mono); padding: 5px 12px; cursor: pointer; }
+.redo:hover { text-decoration: underline; }
+.redo:disabled { opacity: 0.5; cursor: default; }
 #fly { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 /* active work: bees down the right edge, what each is doing slides out on hover */
 .rail { position: absolute; inset: 0 0 0 auto; width: var(--rail); overflow: hidden; background: var(--k); border-left: 1px solid var(--g3); display: flex; flex-direction: column; transition: width 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
@@ -241,6 +271,10 @@ details .doc { font-size: 15px; padding: 6px 0 16px; }
   #vTitle { flex: 1 0 60%; }
   .desk { flex: none; overflow: visible; }
   .window { position: relative; left: 0 !important; top: 0 !important; width: 100% !important; border-radius: 0; border-inline: 0; transition: none; }
+  .doing { gap: 10px; padding: 0 12px; }
+  .doing p { font-size: 15px; }
+  #when:not(.live-now) { display: none; }
+  .writer { inset: 6% 4% 0; padding-inline: 14px; }
   .rail, .rail:hover, .rail:focus-within, .rail.pinned { position: static; width: 100%; border: 0; }
   .rail header { width: 100%; }
   .rail header, .agent .say { opacity: 1; }

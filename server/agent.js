@@ -2,6 +2,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 
 export const MODEL = process.env.SWARM_MODEL || 'claude-sonnet-5-6';
+// The Builder gets the strongest model: it is the part of a run people look at and use.
+export const BUILD_MODEL = process.env.BUILD_MODEL || 'claude-opus-5-6';
 export const MODELS = [...new Set([MODEL, 'claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'])];
 export const mock = process.env.SWARM_MOCK === '1'; // tests only: scripted model, real browsers
 export const live = !mock && !!process.env.ANTHROPIC_API_KEY;
@@ -36,11 +38,25 @@ export const FINISH_TOOL = {
   },
 };
 
+// Extras a model or API version may turn down. Each is dropped for good the first time it is refused.
+const extras = { thinking: true, effort: true, forced: true };
+
+// What an agent is writing inside a tool call, readable while it is still being written.
+const FIELD = { publish_build: 'html', edit_build: 'replace', finish: 'report', brain_save: 'content' };
+function writing(name, json) {
+  const key = `"${FIELD[name]}"`;
+  const i = json.lastIndexOf(key);
+  const start = i < 0 ? -1 : json.indexOf('"', i + key.length);
+  if (start < 0) return '';
+  const raw = json.slice(Math.max(start + 1, json.length - 1500));
+  return raw.replace(/\\(?:u([0-9a-f]{4})|(.))/gi, (_, u, c) => (u ? String.fromCharCode(parseInt(u, 16)) : { n: '\n', t: '  ', r: '' }[c] ?? c)).replace(/\\$/, '').slice(-1100);
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Scripted stand-in for the model, used by the test run so the real pipeline, tools,
 // browsers and dashboard can be exercised without an API key.
-async function mockCreate({ system, tools, messages }, onDelta) {
+async function mockCreate({ system, tools, messages }, onDelta, onCode) {
   const turn = messages.filter((m) => m.role === 'assistant').length;
   const role = (/You are (\w+)/.exec(system) || [])[1] || '';
   const pages = (process.env.MOCK_URLS || '').split(',').filter(Boolean);
@@ -64,20 +80,27 @@ async function mockCreate({ system, tools, messages }, onDelta) {
     return use('browser_open', { url: pages[(start + turn) % pages.length] }, `Scripted step ${turn + 1}. Opening the next page to read its headings, links and controls before deciding where to go.`);
   }
   if (role === 'Builder' && turn === 0) return use('brain_search', { query: 'test pattern' }, 'Scripted step. Looking for earlier finds to build on.');
-  if (role === 'Builder' && turn === 1) return use('publish_build', { title: 'Scripted build', html: '<!doctype html><html><head><title>Scripted build</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4c20d;font:600 28px system-ui}button{font:inherit;padding:16px 28px}</style></head><body><main><h1>Scripted build</h1><button onclick="this.textContent=++n+\' bees\'">0 bees</button><script>let n=0</script></main></body></html>' }, 'Scripted step. Building the first working version as one page.');
+  if (role === 'Builder' && turn === 1) {
+    const code = '<!doctype html>\n<html>\n<head>\n<title>Scripted build</title>\n<style>\nbody { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4c20d; }\nh1 { font: 800 90px Archivo; }\n</style>\n</head>\n<body>\n<h1>Scripted build</h1>\n<button>0 bees</button>\n</body>\n</html>';
+    for (let i = 60; i <= code.length + 60; i += 60) { onCode('publish_build', code.slice(0, i)); await sleep(160); }
+  }
+  if (role === 'Builder' && turn === 2) return use('edit_build', { edits: [{ find: '0 bees</button>', replace: 'No bees yet</button>' }] }, 'Scripted step. The button label could say more, so changing it.');
+  if (role === 'Builder' && turn === 3) return use('try_build', { steps: [{ click: 'No bees yet' }, { wait: 200 }] }, 'Scripted step. Pressing the button to be sure it works.');
+  if (role === 'Scribe') for (let i = 1; i < 9; i++) { onCode('finish', '# Scripted headline about fee splits\n\nThis run used the test model, and the browser activity was real. '.repeat(3).slice(0, i * 30)); await sleep(160); }
+  if (role === 'Builder' && turn === 1) return use('publish_build', { title: 'Scripted build', html: '<!doctype html><html><head><title>Scripted build</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4c20d;font:600 28px Archivo}button{font:inherit;padding:16px 28px}</style></head><body><main><h1>Scripted build</h1><button onclick="this.textContent=++n+\' bees\'">0 bees</button><script>let n=0</script></main></body></html>' }, 'Scripted step. Building the first working version as one page.');
   if (role === 'Learner' && turn < 4) return use('brain_save', { kind: ['style', 'interface', 'prompting', 'mechanics'][turn], title: `Scripted ${['style', 'interface', 'prompting', 'mechanics'][turn]} lesson`, content: 'A scripted note from the test model, standing in for a real lesson.' }, 'Scripted step. Turning this run into a lesson.');
   if (has('brain_save') && turn < 4) return use('brain_save', { kind: 'code', title: `${role} test pattern`, content: 'Scripted test note.', tags: ['test'] }, 'Scripted step. Saving a reusable pattern to the brain so a later run can start from it.');
   return use('finish', { report: '# Scripted headline about fee splits\n\n## Scripted test report\n\n- This run used the **test model**, not a real one.\n- The browser activity on the wall was real.' }, 'Scripted step. Enough gathered here, so writing up the findings and handing them to the rest of the swarm.');
 }
 
-export async function runAgent({ model = MODEL, system, prompt, tools, handlers, maxTokens = 4096, onLog, onDelta = () => {}, onUsage = () => {}, useWebSearch = false }) {
+export async function runAgent({ model = MODEL, system, prompt, tools, handlers, maxTokens = 4096, maxSteps = MAX_STEPS, effort = null, onCode = () => {}, onLog, onDelta = () => {}, onUsage = () => {}, useWebSearch = false }) {
   if (!live && !mock) throw new Error('No model key: set ANTHROPIC_API_KEY');
   const messages = [{ role: 'user', content: prompt }];
   const defs = [...tools, FINISH_TOOL];
   let result = null;
 
-  for (let step = 0; step < MAX_STEPS && !result; step++) {
-    const lastStep = step === MAX_STEPS - 1;
+  for (let step = 0; step < maxSteps && !result; step++) {
+    const lastStep = step === maxSteps - 1;
     if (lastStep) {
       const tail = messages[messages.length - 1];
       const note = { type: 'text', text: 'Your step budget is used up. Call finish now with what you have.' };
@@ -89,15 +112,25 @@ export async function runAgent({ model = MODEL, system, prompt, tools, handlers,
       system,
       messages,
       tools: useWebSearch && webSearchType && !lastStep ? [...defs, { type: webSearchType, name: 'web_search', max_uses: 4 }] : defs,
-      ...(lastStep ? { tool_choice: { type: 'tool', name: 'finish' } } : {}),
+      ...(lastStep && extras.forced ? { tool_choice: { type: 'tool', name: 'finish' } } : {}),
+      ...(effort && extras.thinking && !(lastStep && extras.forced) ? { thinking: { type: 'adaptive' } } : {}),
+      ...(effort && extras.effort ? { output_config: { effort } } : {}),
     };
 
     let res;
     try {
-      if (mock) res = await mockCreate(request, onDelta);
+      if (mock) res = await mockCreate(request, onDelta, onCode);
       else {
         const stream = client.messages.stream({ ...request, messages: cached(messages) });
         stream.on('text', onDelta);
+        let tool = '', json = '', told = 0;
+        stream.on('streamEvent', (e) => {
+          if (e.type === 'content_block_start') { tool = e.content_block.type === 'tool_use' && FIELD[e.content_block.name] ? e.content_block.name : ''; json = ''; }
+          else if (tool && e.type === 'content_block_delta' && e.delta.type === 'input_json_delta') {
+            json += e.delta.partial_json;
+            if (Date.now() - told > 450) { told = Date.now(); const text = writing(tool, json); if (text) onCode(tool, text); }
+          }
+        });
         res = await stream.finalMessage();
       }
       onUsage(res.usage || {});
@@ -106,6 +139,11 @@ export async function runAgent({ model = MODEL, system, prompt, tools, handlers,
         webSearchType = null; // this API version does not accept it; carry on with browsers only
         step--;
         continue;
+      }
+      if (e.status === 400) {
+        const why = e.message || '';
+        const refused = /tool_choice/i.test(why) ? 'forced' : /effort|output_config/i.test(why) ? 'effort' : /thinking/i.test(why) ? 'thinking' : null;
+        if (refused && extras[refused]) { extras[refused] = false; step--; continue; }
       }
       throw e;
     }
@@ -143,8 +181,11 @@ export async function runAgent({ model = MODEL, system, prompt, tools, handlers,
         out = `Error: ${e.message}`;
         onLog('error', `${u.name}: ${e.message}`);
       }
-      const content = typeof out === 'string' ? out : JSON.stringify(out);
-      results.push({ type: 'tool_result', tool_use_id: u.id, content: content.slice(0, 12_000), ...(isError ? { is_error: true } : {}) });
+      // a tool can hand back pictures as well as text
+      const content = out && out.pictures
+        ? [{ type: 'text', text: String(out.text).slice(0, 6000) }, ...out.pictures.flatMap((p) => [{ type: 'text', text: p.label }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.data.toString('base64') } }])]
+        : (typeof out === 'string' ? out : JSON.stringify(out)).slice(0, 12_000);
+      results.push({ type: 'tool_result', tool_use_id: u.id, content, ...(isError ? { is_error: true } : {}) });
     }
     messages.push({ role: 'user', content: results });
   }

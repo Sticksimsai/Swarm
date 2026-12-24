@@ -3,12 +3,16 @@
 import { chromium } from 'playwright-core';
 import { assertPublicUrl, hostAllowed } from './guard.js';
 import { emit, bump, isDesigned } from './store.js';
+import { HEADERS, dress, fontFile } from './build.js';
 import { startMemoryGuard, killBrowser } from './memory.js';
 
 const COUNT = Math.max(1, Math.min(6, Number(process.env.BROWSERS || 3)));
 // LITE=1 trades some fidelity for memory, so one browser fits a 512 MB server.
 const LITE = process.env.LITE === '1';
 const VIEW = { width: 1440, height: 810 };
+
+// Drafts are answered from memory at this made-up address, with the same seal visitors get.
+const DRAFT_HOST = 'draft.swarm.invalid';
 
 class Slot {
   constructor(index) {
@@ -22,10 +26,14 @@ class Slot {
     this.n = 0; // picture number, so the dashboard can match positions to pictures
     this.page = null;
     this.lastFrameAt = 0;
+    this.scanned = false; // the picture and positions belong to the address shown
+    this.draft = '';
+    this.drafts = 0;
+    this.faults = [];
   }
 
   meta() {
-    return { index: this.index, agent: this.agent, agentId: this.agentId, url: this.url, title: this.title, boxes: this.boxes, n: this.n, live: !!this.page };
+    return { index: this.index, agent: this.agent, agentId: this.agentId, url: this.url, title: this.title, boxes: this.boxes, scanned: this.scanned, n: this.n, live: !!this.page };
   }
 
   announce() {
@@ -43,6 +51,11 @@ class Slot {
     await context.route('**/*', async (route) => {
       try {
         const u = new URL(route.request().url());
+        if (u.hostname === DRAFT_HOST) {
+          const font = fontFile(u.pathname);
+          if (font) return route.fulfill({ body: font, contentType: 'font/woff2', headers: { 'Access-Control-Allow-Origin': '*' } });
+          return u.pathname === '/' ? route.fulfill({ body: dress(this.draft), contentType: 'text/html; charset=utf-8', headers: HEADERS }) : route.abort();
+        }
         if (LITE && ['media', 'font'].includes(route.request().resourceType())) return route.abort('blockedbyclient');
         if (u.protocol === 'http:' || u.protocol === 'https:') {
           if (!(await hostAllowed(u.hostname))) return route.abort('blockedbyclient');
@@ -62,6 +75,7 @@ class Slot {
       console.error(`[browsers] page ${this.index + 1} crashed; relaunching`);
       killBrowser(); // the disconnect handler brings everything back
     });
+    this.page.on('pageerror', (e) => this.faults.length < 8 && this.faults.push(e.message.split('\n')[0].slice(0, 200)));
     this.page.on('dialog', (d) => d.dismiss().catch(() => {}));
     const cdp = await context.newCDPSession(this.page);
     cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
@@ -110,6 +124,7 @@ class Slot {
         return out;
       }, VIEW)
       .catch(() => []);
+    this.scanned = true;
     await this.snap(); // picture first, then the positions that belong to it
     this.announce();
   }
@@ -168,16 +183,21 @@ class Slot {
 
   // Navigate and hand back what a reader needs: title, text, links.
   async open(rawUrl) {
+    return this.guarded(() => this.read(rawUrl), 90_000, 'That page needs more memory than this server has, so it was skipped. Try a lighter page, such as the docs or the repository.');
+  }
+
+  // Run something in the page, but never let it take the server down or hang the swarm.
+  async guarded(job, ms, heavy) {
     this.tooHeavy = false;
     try {
       let timer;
       const limit = new Promise((_, no) => {
         timer = setTimeout(() => {
           killBrowser();
-          no(new Error('That page took too long, so it was skipped'));
-        }, 90_000);
+          no(new Error('That page took too long, so it was stopped'));
+        }, ms);
       });
-      const result = await Promise.race([this.read(rawUrl), limit]).finally(() => clearTimeout(timer));
+      const result = await Promise.race([job(), limit]).finally(() => clearTimeout(timer));
       if (this.tooHeavy) throw new Error('page dropped');
       return result;
     } catch (e) {
@@ -185,8 +205,80 @@ class Slot {
       this.title = 'too heavy, skipped';
       this.boxes = [];
       this.announce();
-      throw new Error('That page needs more memory than this server has, so it was skipped. Try a lighter page, such as the docs or the repository.');
+      throw new Error(heavy);
     }
+  }
+
+  async openDraft(html, title) {
+    if (!(await ready(this))) throw new Error('The browser is restarting; try again');
+    this.parked = false;
+    this.draft = html;
+    this.faults = [];
+    this.url = `swarm://draft/${++this.drafts}`;
+    this.title = title;
+    this.boxes = [];
+    this.scanned = false;
+    this.announce();
+    await this.page.goto(`https://${DRAFT_HOST}/`, { waitUntil: 'load', timeout: 15_000 });
+    await this.page.waitForTimeout(900);
+  }
+  shoot(options = {}) {
+    return this.page.screenshot({ type: 'jpeg', quality: 72, ...options });
+  }
+  // Phone pictures stay off the wall, which is shaped for the desktop view.
+  async onPhone(job) {
+    this.parked = true;
+    await this.page.setViewportSize({ width: 390, height: 844 });
+    try {
+      await this.page.waitForTimeout(500);
+      return await job();
+    } finally {
+      await this.page.setViewportSize(VIEW).catch(() => {});
+      this.parked = false;
+    }
+  }
+  report() {
+    return this.faults.length ? `Script errors:\n${this.faults.join('\n')}` : 'No script errors.';
+  }
+
+  // Open a draft and show the Builder what it made.
+  preview(html, title) {
+    return this.guarded(async () => {
+      await this.openDraft(html, title);
+      await this.scan();
+      const pictures = [{ label: 'Desktop, 1440 by 810, first view:', data: await this.shoot() }];
+      const tall = await this.page.evaluate(() => document.documentElement.scrollHeight);
+      if (tall > VIEW.height * 1.25) pictures.push({ label: 'Desktop, further down the page:', data: await this.shoot({ fullPage: true, clip: { x: 0, y: VIEW.height, width: VIEW.width, height: Math.min(1600, tall - VIEW.height) } }) });
+      const [small, wide] = await this.onPhone(async () => [await this.shoot(), await this.page.evaluate(() => document.documentElement.scrollWidth)]);
+      pictures.push({ label: 'Phone, 390 by 844, first view:', data: small });
+      return { text: `Draft ${this.drafts} is open. ${this.report()}${wide > 392 ? ` On a phone the page is ${wide}px wide, so it scrolls sideways.` : ''} Look at the pictures as a demanding art director would before deciding what to do next.`, pictures };
+    }, 45_000, 'That draft needs more memory than the browser has. Make it lighter.');
+  }
+
+  // Use a draft the way a visitor would.
+  tryOut(html, title, steps, phone) {
+    return this.guarded(async () => {
+      await this.openDraft(html, title);
+      const run = async () => {
+        const notes = [];
+        for (const s of steps) {
+          try {
+            if (s.click) {
+              const byCss = /^[.#\[]|^[a-z]+[.#\[]/.test(s.click) ? this.page.locator(s.click) : this.page.getByText(s.click);
+              const spot = (await byCss.count()) ? byCss.first() : this.page.getByRole('button', { name: s.click }).first();
+              await spot.click({ timeout: 2000 });
+            }
+            if (s.type) await this.page.keyboard.type(String(s.type).slice(0, 200));
+            if (s.press) { await this.page.keyboard.down(s.press); await this.page.waitForTimeout(Math.min(4000, Number(s.ms) || 60)); await this.page.keyboard.up(s.press); }
+            if (s.wait) await this.page.waitForTimeout(Math.min(6000, Number(s.wait) || 0));
+            if (!phone) await this.scan();
+          } catch (e) { notes.push(`Step ${JSON.stringify(s)} failed: ${e.message.split('\n')[0]}`); }
+        }
+        const text = await this.page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 1200));
+        return { text: [...notes, this.report(), `Visible text: ${text}`].join('\n'), pictures: [{ label: 'After the last step:', data: await this.shoot() }] };
+      };
+      return phone ? this.onPhone(run) : run();
+    }, 75_000, 'That draft needs more memory than the browser has. Make it lighter.');
   }
 
   async read(rawUrl) {
@@ -195,6 +287,7 @@ class Slot {
     this.parked = false;
     this.url = url;
     this.title = 'loading…';
+    this.scanned = false;
     this.boxes = [];
     this.announce();
     let status = 0;
@@ -252,6 +345,8 @@ class Slot {
 
   async claim(agentName, agentId) {
     this.agent = agentName;
+    this.scanned = false;
+    this.drafts = 0;
     this.agentId = agentId;
     this.announce();
   }

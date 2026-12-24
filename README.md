@@ -12,7 +12,7 @@ real repo, reads the code, forks it and designs its own version, live on a dark 
 | Mapper | Tears the product down from the outside | yes |
 | Reader | Reads the code: built vs promised, licence, red flags | yes |
 | Forker | Forks the repo (open licences only, plain code, no model) | no |
-| Builder | Builds the swarm's own version as a working page, plus a plan | no |
+| Builder | Builds the swarm's own version as a working page, looks at it in the browser, tests and improves it | yes |
 | Scribe | Writes the dossier | no |
 | Learner | Turns the run into lessons for later swarms | no |
 
@@ -31,7 +31,7 @@ and adds what it learned, so later runs start with more.
 - **Database** (`#database`): finds, articles and build outs, wired together. A find links to the
   article it came from, to build outs that used it, and to similar finds (matched on shared uncommon
   words, or on measured colours and typefaces for styles).
-- **Build outs**: single pages the Builder writes, served at `/builds/<run>` in a sealed sandbox with
+- **Build outs**: single pages the Builder writes (model set by `BUILD_MODEL`), with a "Build it again" button in the reader for whoever holds the summon key. Served at `/builds/<run>` in a sealed sandbox with
   no network access.
 
 The bee is `public/bee.svg`, traced from the original artwork; `icon.png` and `og.png` are made from it.

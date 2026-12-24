@@ -1,7 +1,6 @@
 // Tool definitions and handlers, assembled per role so each subagent only holds what its job needs.
-import fs from 'node:fs';
-import path from 'node:path';
-import { brainSave, brainSearch, runDir, KINDS } from './store.js';
+import { readDraft, writeDraft } from './build.js';
+import { brainSave, brainSearch, KINDS } from './store.js';
 import * as github from './github.js';
 import { xSearch, xSearchEnabled } from './x.js';
 
@@ -49,8 +48,25 @@ const DEFS = {
   },
   publish_build: {
     name: 'publish_build',
-    description: 'Publish a working single-page prototype of the swarm\'s own version. Everything (HTML, CSS, JavaScript) must be in the one document. It runs in a sealed sandbox: no network, no outside files, no storage, no forms that submit. Calling again replaces it.',
-    input_schema: { type: 'object', properties: { title: str('Name of the build'), html: str('The complete HTML document, from <!doctype html> to </html>, under 60 KB') }, required: ['title', 'html'] },
+    description: 'Publish a draft of the build as one complete HTML document with its CSS and JavaScript inside. It opens in your live browser and you get back pictures of it on a desktop and a phone, plus any script errors. It runs in a sealed sandbox: no network, no outside files, no storage, no forms that submit. Use this for the first draft or a full rewrite; use edit_build for changes.',
+    input_schema: { type: 'object', properties: { title: str('Name of the build'), html: str('The complete HTML document, from <!doctype html> to </html>, under 120 KB') }, required: ['title', 'html'] },
+  },
+  edit_build: {
+    name: 'edit_build',
+    description: 'Change the current draft without rewriting it: each edit swaps one exact piece of text for another. It reopens in your browser and you get fresh pictures and any script errors. Batch all the changes from one review into one call.',
+    input_schema: { type: 'object', properties: { edits: { type: 'array', items: { type: 'object', properties: { find: str('Exact text in the draft. It must appear exactly once, so include enough around it.'), replace: str('What to put there instead') }, required: ['find', 'replace'] } } }, required: ['edits'] },
+  },
+  try_build: {
+    name: 'try_build',
+    description: 'Use the current draft like a visitor would, then see what it looks like. Steps run in order in your browser. Returns a picture, the visible text and any script errors.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        phone: { type: 'boolean', description: 'Try it at phone size' },
+        steps: { type: 'array', items: { type: 'object', properties: { click: str('Visible text or CSS selector to click'), type: str('Text to type into the focused field'), press: str('Key to hold, such as ArrowLeft, Space or a'), ms: { type: 'number', description: 'How long to hold the key' }, wait: { type: 'number', description: 'Milliseconds to wait, up to 6000' } } } },
+      },
+      required: ['steps'],
+    },
   },
   brain_search: {
     name: 'brain_search',
@@ -87,13 +103,28 @@ export function buildTools({ names, slot, task }) {
       return github.writeFile(task.fork, path, String(content), message);
     },
     publish_build: async ({ title, html }) => {
-      const doc = String(html || '');
-      if (!/<\/html>\s*$/i.test(doc)) throw new Error('The document is cut short: it must end with </html>. Make it smaller and publish again.');
-      if (Buffer.byteLength(doc) > 120_000) throw new Error('Too large. Keep it under 60 KB.');
-      fs.mkdirSync(runDir(task.id), { recursive: true });
-      fs.writeFileSync(path.join(runDir(task.id), 'build.html'), doc);
-      task.build = { title: String(title || 'Untitled build').slice(0, 100) };
-      return 'Published.';
+      writeDraft(task.id, String(html || ''));
+      task.draft = String(title || 'Untitled build').slice(0, 100);
+      return slot.preview(String(html), task.draft);
+    },
+    edit_build: async ({ edits }) => {
+      let html = readDraft(task.id);
+      if (!html) throw new Error('There is no draft yet. Use publish_build first.');
+      const missed = [];
+      for (const [i, e] of (Array.isArray(edits) ? edits : []).entries()) {
+        const n = e && e.find ? html.split(e.find).length - 1 : 0;
+        if (n === 1) html = html.replace(e.find, () => String(e.replace ?? ''));
+        else missed.push(`edit ${i + 1} was not made: its text appears ${n} times`);
+      }
+      writeDraft(task.id, html);
+      const out = await slot.preview(html, task.draft);
+      if (missed.length) out.text = missed.join('. ') + '.\n' + out.text;
+      return out;
+    },
+    try_build: async ({ steps, phone }) => {
+      const html = readDraft(task.id);
+      if (!html) throw new Error('There is no draft yet. Use publish_build first.');
+      return slot.tryOut(html, task.draft, Array.isArray(steps) ? steps.slice(0, 14) : [], !!phone);
     },
     brain_search: async ({ query }) => {
       const hits = brainSearch(query);
@@ -108,7 +139,7 @@ export function buildTools({ names, slot, task }) {
   };
   const usable = names.filter((n) => {
     if (n === 'x_search') return xSearchEnabled;
-    if (n.startsWith('browser_')) return !!(slot && slot.page);
+    if (n.startsWith('browser_') || n.endsWith('_build')) return !!(slot && slot.page);
     if (n === 'fork_write_file') return !!task.fork;
     return true;
   });

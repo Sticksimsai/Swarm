@@ -17,6 +17,7 @@ const S = { config: {}, roles: [], agents: {}, slots: [], tasks: [], stats: {}, 
 const name = (t) => `Swarm v${t.seq + 1}`;
 const about = (t) => { const m = /^https?:\/\/(?:x|twitter)\.com\/([^/]+)\/status/.exec(t.target); return m ? `@${m[1]} on X` : short(t.target); };
 const crewName = (id) => `v${S.roles.findIndex((r) => r.id === id) + 1}_swarm`;
+const STATUS_REDO = 'building again';
 const STATUS = { done: 'finished', running: 'working', queued: 'queued', failed: 'stopped' };
 
 // ---------- the bee ----------
@@ -374,8 +375,15 @@ async function loadView(t) {
   const token = ++view.token;
   Object.assign(view, { id: t.id, live: t.status === 'running', agents: {}, slots: [], pics: {}, focus: 0, pinned: false });
   for (const r of S.roles) view.agents[r.id] = view.live ? { ...S.agents[r.id] } : { status: 'waiting' };
+  Object.assign(view, { lately: {}, shownUrl: '' });
   $('now').textContent = '';
   $('blank').textContent = '';
+  $('track').hidden = true;
+  $('track').dataset.of = '';
+  $('when').textContent = view.live ? 'Live now' : '';
+  $('when').className = view.live ? 'live-now' : '';
+  show({ kind: 'page' });
+  caption();
   $('pic').removeAttribute('src');
   heading(t);
   renderMinds();
@@ -386,6 +394,7 @@ async function loadView(t) {
     renderTabs();
     S.log.filter((l) => l.taskId === t.id).forEach(addLog);
     view.slots.forEach((s) => loadShot(s.index));
+    if (busy) { view.shownUrl = busy.url; if (busy.scanned) arrived(busy); }
     release();
     return;
   }
@@ -401,48 +410,174 @@ async function loadView(t) {
       if (text) put(r.id, 'think', String(text).replace(/[#*`]/g, '').slice(0, 420));
       updateMind(r.id);
     });
+    caption();
     $('blank').textContent = t.error ? 'This swarm stopped: ' + t.error : 'This swarm flew before recording began, so there are no pages to show. Its article has everything it found.';
     return;
   }
   play(t, d.recording, token);
 }
 function heading(t) {
+  view.made = t.build || '';
   $('vTitle').textContent = name(t);
-  $('vFacts').textContent = [about(t), view.live ? 'live' : STATUS[t.status], t.pages ? `${t.pages} pages read` : '', t.lessons ? `${t.lessons} lessons learned` : '', t.repo || ''].filter(Boolean).join(', ');
+  $('vFacts').textContent = [about(t), view.live ? (t.redo ? STATUS_REDO : 'live') : STATUS[t.status], t.pages ? `${t.pages} ${t.pages === 1 ? 'page' : 'pages'} read` : '', t.lessons ? `${t.lessons} ${t.lessons === 1 ? 'lesson' : 'lessons'} learned` : '', t.repo || ''].filter(Boolean).join(', ');
   $('vDossier').href = '#article-' + t.id;
   $('vDossier').hidden = t.status !== 'done';
   $('vBuild').href = '#build-' + t.id;
   $('vBuild').hidden = !t.build;
 }
 
-// Play a recording back at about ten times the speed, with the long waits taken out.
+// A finished swarm plays on one shared clock, counted from the moment it finished. Whoever looks,
+// and however often, sees the same second of the same recording: it never starts over for anyone.
+const clock = () => (Date.now() + (S.skew || 0)) / 1000;
+const HOLD = 9; // seconds the last picture stays up
+function schedule(events) {
+  let sum = 0, prev = 0;
+  return events.map(([at, type, d]) => {
+    const cap = type === 'browser' && d.shot != null ? 1900 : type === 'code' ? 420 : type === 'log' && d.kind === 'tool' ? 1300 : 500;
+    sum += Math.min(cap, (at - prev) / 6);
+    prev = at;
+    return sum / 1000;
+  });
+}
 async function play(t, recording, token) {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  view.slots = Array.from({ length: recording.browsers || 1 }, (_, index) => ({ index, agent: null, agentId: null, url: '', boxes: [] }));
-  renderTabs();
-  const shots = recording.events.filter((e) => e[1] === 'browser' && e[2].shot != null);
-  shots.slice(0, 6).forEach((e) => { new Image().src = `/runs/${t.id}/${e[2].shot}.jpg`; });
-  while (token === view.token) {
-    let prev = 0;
-    for (const [at, type, d] of recording.events) {
-      const wait = Math.min(type === 'browser' && d.shot != null ? 1100 : 600, (at - prev) / 9);
-      prev = at;
-      if (wait > 12) await sleep(wait);
-      if (token !== view.token) return;
-      if (type === 'log') addLog(d);
-      else if (type === 'agent') { view.agents[d.id] = d; updateMind(d.id); }
-      else if (type === 'browser') {
-        const s = { ...d, boxes: [] };
-        view.slots[d.index] = s;
-        follow(s);
-        if (d.shot != null) showPicture(d.index, `/runs/${t.id}/${d.shot}.jpg`).then((ok) => { if (ok && view.slots[d.index] === s) s.boxes = d.boxes; });
-      }
-    }
-    await sleep(6000);
-    if (token !== view.token) return;
+  const { events } = recording;
+  const due = schedule(events);
+  const total = due[due.length - 1] + HOLD;
+  const marks = S.roles.map((r) => { const i = events.findIndex((e) => e[1] === 'agent' && e[2].id === r.id && e[2].status === 'working'); return i < 0 ? null : { id: r.id, at: due[i] / total }; }).filter(Boolean).sort((a, b) => a.at - b.at);
+  const reset = () => {
+    view.slots = Array.from({ length: recording.browsers || 1 }, (_, index) => ({ index, agent: null, agentId: null, url: '', boxes: [] }));
     for (const r of S.roles) view.agents[r.id] = { status: 'waiting' };
+    view.focus = 0;
+    view.lately = {};
+    show({ kind: 'page' });
     renderMinds();
+    renderTabs();
+  };
+  let i = 0, last = -1;
+  while (token === view.token) {
+    const pos = (clock() - t.finishedAt / 1000) % total;
+    if (last < 0 || pos < last) { reset(); i = 0; }
+    last = pos;
+    const from = i;
+    while (i < events.length && due[i] <= pos) i++;
+    if (i > from) apply(t, events.slice(from, i), token);
+    let soon = 0;
+    for (let j = i; j < events.length && soon < 3; j++) if (events[j][2].shot != null) { new Image().src = `/runs/${t.id}/${events[j][2].shot}.jpg`; soon++; }
+    progress(pos / total, marks, pos, total);
+    await new Promise((r) => setTimeout(r, clamp(((due[i] ?? total) - pos) * 1000, 16, 250)));
   }
+}
+// Everything that happened between two looks at the clock. Only the newest picture is fetched.
+function apply(t, events, token) {
+  const newest = {};
+  events.forEach((e, i) => { if (e[2].shot != null) newest[e[2].index] = i; });
+  events.forEach(([, type, d], i) => {
+    if (type === 'log') addLog(d);
+    else if (type === 'agent') { view.agents[d.id] = d; updateMind(d.id); }
+    else if (type === 'code') wrote(d);
+    else if (type === 'browser') {
+      const s = { ...d, boxes: [] };
+      view.slots[d.index] = s;
+      follow(s);
+      if (d.shot == null) { if (d.agentId && d.url) arriving(s); return; }
+      if (newest[d.index] !== i) return;
+      showPicture(d.index, `/runs/${t.id}/${d.shot}.jpg`).then((ok) => { if (ok && token === view.token && view.slots[d.index] === s) { s.boxes = d.boxes; arrived(s); } });
+    }
+  });
+}
+function progress(at, marks, pos, total) {
+  const bar = $('track');
+  if (bar.dataset.of !== view.id) {
+    bar.dataset.of = view.id;
+    bar.replaceChildren(el('i'), ...marks.map((m) => { const n = el('b'); n.style.left = m.at * 100 + '%'; return n; }));
+  }
+  bar.hidden = false;
+  bar.firstChild.style.transform = `scaleX(${at})`;
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  $('when').textContent = `Finished. Recording ${mmss(pos)} of ${mmss(total)}`;
+}
+
+// ---------- what it is doing, in words ----------
+const DOING = [
+  [/^browser open (.*)/, (m) => ['Opening', short(m[1])]],
+  [/^web search: ?(.*)/, (m) => ['Searching the web for', m[1]]],
+  [/^x search (.*)/, (m) => ['Searching X for', m[1]]],
+  [/^brain search (.*)/, (m) => ['Checking the database for', m[1]]],
+  [/^brain save (.*)/, (m) => ['Saving a lesson', m[1]]],
+  [/^github search repos (.*)/, (m) => ['Searching GitHub for', m[1]]],
+  [/^github repo (.*)/, (m) => ['Checking the repository', m[1]]],
+  [/^github list dir (.*)/, (m) => ['Looking through the folders of', m[1]]],
+  [/^github read file (.*)/, (m) => ['Reading the code in', m[1]]],
+  [/^(?:publish) build (.*)/, (m) => ['Putting together', m[1]]],
+  [/^edit build/, () => ['Improving the build', '']],
+  [/^try build/, () => ['Testing the build', '']],
+  [/^forked (.*)/, (m) => ['Forked', m[1]]],
+];
+const RESTING = { scribe: 'Writing the article', learner: 'Writing down what it learned', builder: 'Planning the build', reader: 'Thinking about the code' };
+function phrase(text) {
+  for (const [re, fn] of DOING) { const m = re.exec(text); if (m) return fn(m); }
+  return null;
+}
+// The one agent to follow: whoever holds the browser on screen, else the last one at work.
+function leader() {
+  const s = view.slots[view.focus];
+  if (s && s.agentId) return s.agentId;
+  const on = S.roles.filter((r) => (view.agents[r.id] || {}).status === 'working');
+  return on.length ? on[on.length - 1].id : null;
+}
+// What fills the browser window: the page itself, a note of the step, or the thing being written.
+function show(stage) {
+  view.stage = stage;
+  const { kind } = stage;
+  $('card').hidden = kind !== 'step';
+  $('writer').hidden = kind !== 'code';
+  $('screen').classList.toggle('covered', kind !== 'page');
+  if (kind === 'step') { $('cardVerb').textContent = stage.verb; $('cardWhat').textContent = stage.what; }
+}
+function say(id, verb, what = '') {
+  (view.lately ||= {})[id] = [verb, what];
+  caption();
+}
+function caption() {
+  const id = leader();
+  const box = $('doing');
+  box.classList.toggle('on', !!id);
+  if (!id && view.stage && view.stage.kind !== 'page') show({ kind: 'page' });
+  $('doer').textContent = id ? crewName(id) : '';
+  const [verb, what] = !id ? view.live ? ['Getting ready', ''] : view.made ? ['Finished. It made', view.made] : ['Finished', ''] : (view.lately || {})[id] || [RESTING[id] || 'Thinking it through', ''];
+  $('verb').textContent = verb;
+  $('what').textContent = what;
+}
+const titleFor = (s) => (s.url.startsWith('swarm://') ? s.title : short(s.url));
+function arriving(s) {
+  const id = s.agentId;
+  if (s.title && /^(too heavy|failed)/.test(s.title)) return say(id, 'Skipped a page that would not load,', short(s.url));
+  if (s.url === 'about:blank') return;
+  const building = s.url.startsWith('swarm://');
+  say(id, building ? 'Opening its own build,' : 'Opening', titleFor(s));
+  if (s.index === view.focus && view.shownUrl !== s.url) show({ kind: 'step', verb: building ? 'Opening its own build' : 'Opening', what: titleFor(s) });
+}
+function arrived(s) {
+  if (s.index !== view.focus) return;
+  view.shownUrl = s.url;
+  if (s.agentId) say(s.agentId, s.url.startsWith('swarm://') ? 'Looking over its own build,' : 'Reading', titleFor(s));
+  show({ kind: 'page' });
+}
+function stepped(l) {
+  const p = phrase(l.text);
+  if (!p) return;
+  say(l.role, ...p);
+  if (l.role !== leader() || /^(browser open|publish build|edit build|try build)/.test(l.text)) return;
+  show({ kind: 'step', verb: p[0], what: p[1] });
+}
+function wrote({ id, tool, text }) {
+  const code = tool === 'publish_build' || tool === 'edit_build';
+  say(id, code ? (tool === 'edit_build' ? 'Improving the build' : 'Writing the build') : id === 'scribe' ? 'Writing the article' : tool === 'brain_save' ? 'Writing a lesson' : 'Writing up what it found');
+  if (id !== leader()) return;
+  const w = $('writer');
+  w.classList.toggle('paper', !code);
+  if (code) $('written').textContent = text; else $('written').innerHTML = md(text.replace(/^[^\n]*?(?=\s)/, text.length > 1050 ? '' : '$&'));
+  if (view.stage.kind !== 'code') show({ kind: 'code' });
 }
 
 // ---------- the browser, whole ----------
@@ -457,7 +592,7 @@ function renderTabs() {
     return b;
   }));
   const s = view.slots[view.focus];
-  $('addr').textContent = s && s.url && s.url !== 'about:blank' ? s.url.replace(/^https?:\/\//, '') : '';
+  $('addr').textContent = s && s.url && s.url !== 'about:blank' ? (s.url.startsWith('swarm://') ? `${s.title}, draft ${s.url.split('/').pop()}` : s.url.replace(/^https?:\/\//, '')) : '';
 }
 function look(index) {
   view.focus = index;
@@ -508,7 +643,7 @@ async function loadShot(index) {
 function settle(index) {
   const q = shotOf(index);
   const s = view.slots[index];
-  if (s && q.waiting && q.shown >= q.waiting.n) { s.boxes = q.waiting.boxes; q.waiting = null; }
+  if (s && q.waiting && q.shown >= q.waiting.n) { s.boxes = q.waiting.boxes; q.waiting = null; if (s.agentId) arrived(s); }
 }
 
 // ---------- minds ----------
@@ -543,6 +678,7 @@ function updateMind(id) {
   m.box.className = `agent ${a.status}${(view.wide ? view.wide === id : a.status === 'working') ? ' wide' : ''}`;
   m.box.setAttribute('aria-label', `${crewName(id)}, ${m.role.name}, ${a.status}`);
   m.status.textContent = a.status;
+  caption();
   m.line.textContent = m.last || m.role.job;
 }
 function speak(id, text) {
@@ -577,6 +713,7 @@ function addDelta({ id, text }) {
 }
 function addLog(l) {
   if (l.role === 'system') { $('now').textContent = l.text; return; }
+  if (l.kind === 'tool') stepped(l);
   const m = minds[l.role];
   if (!m) return;
   if (l.kind === 'think' && m.open) { m.open.textContent = l.text; m.open = null; return; }
@@ -586,12 +723,13 @@ function addLog(l) {
 }
 
 // ---------- the bees over the page ----------
-// Eight named bees, one per agent, and a cloud of workers. The agent reading a page flies from
-// one real link, heading or button to the next; nobody ever sits still.
+// Each agent is a small swarm of its own. The one reading sends lines out to what it has found on
+// the page, tiny bees carry it back along them, and the part being read right now is lit up.
 const fly = $('fly');
 const g = fly.getContext('2d');
 const F = { w: 0, h: 0, crew: {}, workers: [], page: { x: 0, y: 0, w: 1, h: 1 } };
 const BAR = 38; // window bar and borders
+const FOOT = 58; // the line saying what is happening
 // Fit the whole browser window into the free space at the page's own proportions.
 function layoutFly() {
   const desk = $('desk'), win = $('window'), pic = $('pic');
@@ -600,20 +738,21 @@ function layoutFly() {
   if (innerWidth > 860) {
     const pad = desk.offsetWidth > 1300 ? 22 : 12;
     const roomW = desk.offsetWidth - (pinned ? 470 : 78) - pad * 2;
-    const roomH = desk.offsetHeight - pad * 2 - BAR;
+    const roomH = desk.offsetHeight - pad * 2 - BAR - FOOT;
     const w = Math.round(Math.min(roomW, roomH * ratio));
     const h = Math.round(w / ratio);
     const x = Math.round(pad + (roomW - w) / 2), y = Math.round(pad + (roomH - h) / 2);
-    Object.assign(win.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + BAR + 'px' });
+    Object.assign(win.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + BAR + FOOT + 'px' });
     F.page = { x: x + 1, y: y + BAR - 1, w: w - 2, h };
     F.w = desk.offsetWidth - (pinned ? 470 : 78);
     F.h = desk.offsetHeight;
   } else {
     const w = desk.offsetWidth, h = Math.round(w / ratio);
-    win.style.height = h + BAR + 'px';
+    win.style.height = h + BAR + FOOT + 'px';
     F.page = { x: 0, y: BAR - 1, w, h };
     F.w = w;
     F.h = h + BAR;
+    $('fly').style.pointerEvents = 'none';
   }
   const d = Math.min(2, devicePixelRatio || 1);
   fly.style.width = F.w + 'px';
@@ -625,13 +764,17 @@ function layoutFly() {
 $('pic').addEventListener('load', () => { const r = $('pic').naturalWidth / $('pic').naturalHeight; if (Math.abs(r - (F.page.w / F.page.h)) > 0.02) layoutFly(); });
 function release() {
   layoutFly();
-  const cx = F.w / 2, cy = F.h / 2;
-  S.roles.forEach((r, i) => { F.crew[r.id] = { x: cx, y: cy, vx: Math.cos(i) * 9, vy: Math.sin(i * 2) * 9, a: i * 0.785 + 0.3, s: 0.8 + (i % 3) * 0.2, until: 0, pick: 0 }; });
-  F.workers = Array.from({ length: innerWidth < 860 ? 18 : 38 }, () => ({ x: cx, y: cy, vx: (Math.random() - 0.5) * 20, vy: (Math.random() - 0.5) * 20, a: Math.random() * 6.283, s: 0.7 + Math.random() * 0.7, until: 0, pick: 0 }));
+  const few = innerWidth < 860;
+  S.roles.forEach((r, i) => {
+    F.crew[r.id] = {
+      x: F.w / 2, y: F.h / 2, vx: 0, vy: 0, a: i * 0.785 + 0.3, s: 0.8 + (i % 3) * 0.2,
+      bees: Array.from({ length: few ? 14 : 30 }, (_, k) => ({ x: F.w / 2, y: F.h / 2, vx: 0, vy: 0, a: k * 2.4 + i, z: ((k * 0.7549 + 0.3) % 1) * 1.9 - 0.95, r: 0.5 + ((k * 0.5698) % 1) * 0.7 })),
+    };
+  });
 }
 function spots() {
   const s = view.slots[view.focus];
-  if (!s || !s.agentId || !s.boxes) return [];
+  if (!s || !s.agentId || !s.boxes || (view.stage && view.stage.kind !== 'page')) return [];
   const { x, y, w, h } = F.page;
   return s.boxes.map((b) => ({ x: x + b.x * w, y: y + b.y * h, w: b.w * w, h: b.h * h, label: b.label, kind: b.kind })).filter((b) => b.w < w * 0.9);
 }
@@ -641,86 +784,140 @@ const steer = (p, tx, ty, pull, drag) => {
   p.x += p.vx;
   p.y += p.vy;
 };
-function brackets(b, pad, len) {
-  const x0 = b.x - pad, y0 = b.y - pad, x1 = b.x + b.w + pad, y1 = b.y + b.h + pad;
-  g.beginPath();
-  g.moveTo(x0, y0 + len); g.lineTo(x0, y0); g.lineTo(x0 + len, y0);
-  g.moveTo(x1 - len, y0); g.lineTo(x1, y0); g.lineTo(x1, y0 + len);
-  g.moveTo(x1, y1 - len); g.lineTo(x1, y1); g.lineTo(x1 - len, y1);
-  g.moveTo(x0 + len, y1); g.lineTo(x0, y1); g.lineTo(x0, y1 - len);
-  for (const [c, w] of [['#000', 4], ['#fff', 1.6]]) { g.strokeStyle = c; g.lineWidth = w; g.stroke(); }
+// White with a dark edge, so a line reads on any page.
+function ink(width, alpha = 1) {
+  g.globalAlpha = alpha;
+  g.strokeStyle = '#000'; g.lineWidth = width + 2; g.stroke();
+  g.strokeStyle = '#fff'; g.lineWidth = width; g.stroke();
+  g.globalAlpha = 1;
 }
-function drawFly(now) {
-  if (!F.w) return;
-  const t = now / 1000;
+function corners(b, pad, len) {
+  const x0 = b.x - pad, y0 = b.y - pad, x1 = b.x + b.w + pad, y1 = b.y + b.h + pad;
+  g.moveTo(x0, y0 + len); g.lineTo(x0, y0); g.lineTo(x0 + len, y0);
+  g.moveTo(x1, y1 - len); g.lineTo(x1, y1); g.lineTo(x1 - len, y1);
+}
+function tag(text, x, y, on) {
+  const w = g.measureText(text).width + 12;
+  const lx = clamp(x, 4, F.w - w - 4);
+  g.fillStyle = on ? '#fff' : '#000';
+  g.strokeStyle = on ? '#000' : '#fff';
+  g.lineWidth = 1;
+  g.fillRect(lx, y, w, 19);
+  g.strokeRect(lx - 0.5, y - 0.5, w + 1, 20);
+  g.fillStyle = on ? '#000' : '#fff';
+  g.fillText(text, lx + 6, y + 10);
+}
+function drawFly() {
+  if (!F.w || !F.crew.scout) return;
+  const now = clock();
+  const t = now % 1e5; // the shared clock, so everyone sees the bees on the same thing
   g.setTransform(F.d, 0, 0, F.d, 0, 0);
   g.clearRect(0, 0, F.w, F.h);
+  const page = F.page;
   const found = spots();
-  const reader = (view.slots[view.focus] || {}).agentId;
-  const lead = F.crew[reader];
-  let landed = null;
-  if (found.length && lead) {
-    if (t > lead.until || lead.pick >= found.length) { lead.pick = (Math.random() * found.length) | 0; lead.until = t + 1.1 + Math.random() * 0.9; }
-    landed = found[lead.pick];
-  }
-  if (landed) brackets(landed, 5, Math.min(12, landed.h / 2 + 3));
-
-  // workers spread over everything found, hop between finds, or trail whoever is working
-  const size = clamp(F.page.w / 80, 9, 18);
-  for (const w of F.workers) {
-    let tx, ty;
-    if (t > w.until) { w.pick = Math.random(); w.until = t + 1.4 + Math.random() * 3.6; }
-    if (found.length) {
-      const b = found[(w.pick * found.length) | 0];
-      tx = b.x + ((w.a * 7) % 1) * b.w + Math.sin(t * 3.1 * w.s + w.a * 5) * 13;
-      ty = b.y + (w.a > 3.14 ? b.h + 5 : -5) + Math.cos(t * 3.7 * w.s + w.a * 3) * 11;
-    } else {
-      const q = t * 0.5 * w.s + w.a * 4;
-      tx = F.w * (0.5 + 0.46 * Math.cos(q + w.pick * 2));
-      ty = F.h * (0.5 + 0.44 * Math.sin(q * 1.37 + w.a));
-    }
-    if (STILL) { w.x = tx; w.y = ty; } else { steer(w, tx, ty, found.length ? 0.012 : 0.004, 0.9); w.vx += Math.cos(t * 13 * w.s + w.a * 9) * 0.35; w.vy += Math.sin(t * 15 * w.s + w.a * 6) * 0.35; }
-    drawBee(g, w.x, w.y, size * w.s, t * 26 + w.a * 9, true);
-  }
-
-  // the crew
-  const big = clamp(F.page.w / 25, 28, 56);
-  g.font = `600 ${F.w < 700 ? 11 : 13}px "Geist Mono", monospace`;
+  const who = leader();
+  const lead = F.crew[who];
+  const small = F.w < 700;
+  const mini = clamp(page.w / 125, 6, 10.5);
+  const core = clamp(page.w / 42, 18, 30);
+  g.font = `600 ${small ? 11 : 12.5}px "Geist Mono", monospace`;
   g.textBaseline = 'middle';
   g.textAlign = 'left';
-  const order = [...S.roles].sort((a, b) => ((view.agents[a.id] || {}).status === 'working') - ((view.agents[b.id] || {}).status === 'working'));
+
+  // the part being read: everything else steps back, a frame closes round it
+  let at = null;
+  if (found.length && lead) {
+    const step = now / 1.9;
+    at = found[Math.floor(step) % found.length];
+    const close = STILL ? 1 : clamp((step % 1) * 6, 0, 1);
+    const pad = 6 + (1 - close) * 16;
+    g.fillStyle = 'rgba(0,0,0,.17)';
+    g.beginPath();
+    g.rect(page.x, page.y, page.w, page.h);
+    g.rect(at.x - pad, at.y - pad, at.w + pad * 2, at.h + pad * 2);
+    g.fill('evenodd');
+    g.beginPath();
+    g.rect(at.x - pad, at.y - pad, at.w + pad * 2, at.h + pad * 2);
+    ink(2.5);
+    g.beginPath();
+    for (const b of found) if (b !== at) corners(b, 3, Math.min(6, b.h / 3));
+    ink(1, 0.75);
+  }
+
+  // where each little swarm wants to be
+  for (const r of S.roles) {
+    const p = F.crew[r.id];
+    const on = (view.agents[r.id] || {}).status === 'working';
+    let tx, ty, pull = 0.01, drag = 0.88;
+    if (p === lead && at) {
+      // beside the thing being read, on whichever side has room
+      const gap = core * 2.4;
+      const right = at.x + at.w + gap * 2.4 < F.w;
+      tx = right ? at.x + at.w + gap * 1.5 : Math.max(gap, at.x - gap * 1.5);
+      ty = clamp(at.y + at.h / 2 + core * 1.6, core * 2, F.h - core * 2.6);
+      pull = 0.02;
+    } else {
+      // patrol the edge of the page, dipping in and out, each keeping its place in the ring
+      const q = t * 0.09 + p.a + Math.sin(t * 0.31 + p.a * 5) * 0.16;
+      const reach = on ? 0.62 : 0.9 + 0.1 * Math.sin(t * 0.43 + p.a * 9);
+      const round = (v) => Math.sign(v) * Math.abs(v) ** 0.62;
+      tx = page.x + page.w * (0.5 + 0.5 * round(Math.cos(q)) * reach);
+      ty = page.y + page.h * (0.5 + 0.46 * round(Math.sin(q)) * reach);
+    }
+    tx += Math.cos(t * 1.9 + p.a * 7) * 6;
+    ty += Math.sin(t * 2.6 + p.a * 5) * 6;
+    if (STILL) { p.x = tx; p.y = ty; } else steer(p, tx, ty, pull, drag);
+    p.x = clamp(p.x, core, F.w - core);
+    p.y = clamp(p.y, core, page.y + page.h - core - 22);
+  }
+
+  // lines out to what it holds, with tiny bees bringing it back
+  if (at) {
+    const held = [];
+    const n = Math.min(small ? 4 : 7, found.length);
+    const first = Math.floor(now / 1.9);
+    for (let i = 0; i < n; i++) held.push(found[(first + i) % found.length]);
+    const paths = held.map((b) => {
+      const sx = lead.x > b.x + b.w / 2 ? b.x + b.w + 4 : b.x - 4;
+      const sy = b.y + b.h / 2;
+      return [sx, sy, sx + (lead.x - sx) * 0.35, sy + (lead.y - sy) * 0.08];
+    });
+    paths.forEach((l, i) => { g.beginPath(); g.moveTo(l[0], l[1]); g.lineTo(l[2], l[3]); g.lineTo(lead.x, lead.y); ink(i ? 1 : 1.8, i ? 0.7 : 1); });
+    if (!STILL) paths.forEach(([sx, sy, jx, jy], i) => {
+      for (let j = 0; j < 4; j++) {
+        const q = (t * 0.42 + j / 4 + i * 0.13) % 1;
+        const k = q < 0.35 ? q / 0.35 : (q - 0.35) / 0.65;
+        const [x, y] = q < 0.35 ? [sx + (jx - sx) * k, sy + (jy - sy) * k] : [jx + (lead.x - jx) * k, jy + (lead.y - jy) * k];
+        drawBee(g, x, y + Math.sin(t * 9 + j * 3 + i) * 2.5, mini, t * 26 + j * 7 + i, true);
+      }
+    });
+  }
+
+  // the swarms themselves: a cloud of tiny bees circling each agent
+  const order = [...S.roles].sort((a, b) => (F.crew[a.id] === lead) - (F.crew[b.id] === lead));
   for (const r of order) {
     const p = F.crew[r.id];
-    if (!p) continue;
-    const on = (view.agents[r.id] || {}).status === 'working';
-    let tx, ty, pull = 0.006, drag = 0.9;
-    if (r.id === reader && landed) {
-      const right = landed.x + landed.w + big * 0.75 < F.w - 90;
-      tx = right ? landed.x + landed.w + big * 0.62 : landed.x - big * 0.62;
-      ty = landed.y + landed.h / 2;
-      pull = 0.03;
-      drag = 0.82;
-    } else {
-      const q = t * (on ? 0.62 : 0.26) * p.s + p.a * 3;
-      tx = F.w * (0.5 + 0.42 * Math.cos(q + p.a) * Math.cos(q * 0.31));
-      ty = F.h * (0.5 + 0.38 * Math.sin(q * 1.3 + p.a * 2));
+    const on = p === lead || (view.agents[r.id] || {}).status === 'working';
+    const R = core * (on ? 1.5 : 0.95);
+    const count = on ? p.bees.length : Math.ceil(p.bees.length / 3);
+    for (let i = 0; i < count; i++) {
+      const b = p.bees[i];
+      const spin = t * (on ? 1.7 : 0.7) + b.a;
+      const ring = Math.sqrt(1 - b.z * b.z);
+      const depth = Math.sin(spin) * ring;
+      const rad = R * b.r * (on ? 1 + 0.14 * Math.sin(t * 4 + b.a * 3) : 1);
+      const tx = p.x + Math.cos(spin) * ring * rad * 1.25;
+      const ty = p.y + (b.z * 0.9 - depth * 0.43) * rad;
+      if (STILL) { b.x = tx; b.y = ty; } else steer(b, tx, ty, 0.06, 0.78);
+      drawBee(g, b.x, b.y, mini * (0.78 + depth * 0.22), t * 26 + b.a * 9, true);
     }
-    ty += Math.sin(t * 3.2 + p.a * 5) * 7;
-    tx += Math.cos(t * 2.3 + p.a * 7) * 6;
-    if (STILL) { p.x = tx; p.y = ty; } else steer(p, tx, ty, pull, drag);
-    p.x = clamp(p.x, big / 2, F.w - big / 2);
-    p.y = clamp(p.y, big / 2, F.h - big / 2 - 14);
-    const z = on ? big : big * 0.72;
-    drawBee(g, p.x, p.y, z, t * (on ? 28 : 18) + p.a * 9, true);
+    drawBee(g, p.x, p.y, on ? core : core * 0.72, t * (on ? 28 : 18) + p.a * 9, true);
     const label = crewName(r.id);
-    const w = g.measureText(label).width + 12;
-    const lx = clamp(p.x - w / 2, 4, F.w - w - 4), ly = p.y + z * 0.62;
-    g.fillStyle = '#000';
-    g.fillRect(lx - 1.5, ly - 1.5, w + 3, 22);
-    g.fillStyle = on ? '#fff' : '#000';
-    g.fillRect(lx, ly, w, 19);
-    g.fillStyle = on ? '#000' : '#fff';
-    g.fillText(label, lx + 6, ly + 10);
+    if (on || !small) tag(label, p.x - g.measureText(label).width / 2 - 6, p.y + R * 1.12 + 2, on);
+  }
+  if (at && at.label) {
+    const text = `${who === 'builder' ? 'checking' : 'reading'}: ${at.label.length > 26 ? at.label.slice(0, 25) + '…' : at.label}`;
+    tag(text, at.x - 7, at.y > page.y + 34 ? at.y - 28 : at.y + at.h + 9, true);
   }
 }
 function frame(now) {
@@ -728,7 +925,7 @@ function frame(now) {
   if (STILL && now % 500 > 40) return;
   tickCounters();
   drawMap(now);
-  if (view.state !== 'closed') drawFly(now);
+  if (view.state !== 'closed') drawFly();
   if (!$('database').hidden) drawWires();
 }
 
@@ -911,6 +1108,7 @@ async function openReader(kind, id) {
     if (kind === 'build') {
       if (x.live) {
         add('open full page', '/builds/' + id, true);
+        redoButton(meta, id);
         const f = el('iframe', 'live');
         f.setAttribute('sandbox', 'allow-scripts');
         f.title = titleOf(x);
@@ -952,6 +1150,23 @@ async function openReader(kind, id) {
     }
   }
   if (wired.children.length) body.append(wired);
+}
+
+// Whoever holds the summon key can have a build out made again.
+function redoButton(meta, id) {
+  if (!$('key').value) return;
+  const b = el('button', 'redo', 'Build it again');
+  b.type = 'button';
+  b.onclick = async () => {
+    b.disabled = true;
+    const res = await fetch(`/api/tasks/${id}/rebuild`, { method: 'POST', headers: { 'x-admin-key': $('key').value } }).catch(() => null);
+    const j = res ? await res.json().catch(() => ({})) : {};
+    if (res && res.ok) location.hash = '#run-' + id;
+    else { b.textContent = j.error || 'Could not reach the server. Try again'; b.disabled = false; }
+  };
+  const li = el('li');
+  li.append(b);
+  meta.append(li);
 }
 
 // ---------- where we are ----------
@@ -1001,6 +1216,7 @@ $('summon').addEventListener('submit', async (e) => {
 // ---------- live ----------
 const ON = {
   log(l) { S.log.push(l); if (S.log.length > 300) S.log.shift(); if (view.live && l.taskId === view.id) addLog(l); },
+  code(c) { if (view.live && c.taskId === view.id) wrote(c); },
   delta(d) { if (view.live) addDelta(d); },
   agent(a) { S.agents[a.id] = a; if (view.live && a.taskId === view.id) { view.agents[a.id] = a; updateMind(a.id); } },
   task(t) {
@@ -1009,7 +1225,7 @@ const ON = {
     renderTasks();
     if (view.id !== t.id || view.state === 'closed') return;
     if (t.status === 'running' && !view.live) loadView(t); // it has just started
-    else if (t.status !== 'running') { view.live = false; view.slots = view.slots.map((s) => ({ ...s, agentId: null, boxes: [] })); renderTabs(); }
+    else if (t.status !== 'running') { view.live = false; view.slots = view.slots.map((s) => ({ ...s, agentId: null, boxes: [] })); renderTabs(); $('when').textContent = STATUS[t.status]; $('when').className = ''; show({ kind: 'page' }); caption(); }
     heading(t);
   },
   browser(s) {
@@ -1017,7 +1233,8 @@ const ON = {
     if (!view.live) return;
     const mine = { ...s, boxes: [] };
     view.slots[s.index] = mine;
-    if (s.boxes.length) { shotOf(s.index).waiting = { n: s.n, boxes: s.boxes }; settle(s.index); }
+    if (s.agentId && !s.scanned && s.url) arriving(mine);
+    if (s.scanned) { shotOf(s.index).waiting = { n: s.n, boxes: s.boxes }; settle(s.index); }
     follow(mine);
   },
   shot(x) { if (view.live && view.state !== 'closed') loadShot(x.index); },
@@ -1027,7 +1244,9 @@ const ON = {
 };
 let booted = false;
 async function load() {
+  const sent = Date.now();
   Object.assign(S, await (await fetch('/api/state')).json());
+  S.skew = S.now - (sent + Date.now()) / 2;
   renderTop();
   renderTasks();
   if (booted) return;

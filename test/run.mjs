@@ -42,6 +42,8 @@ try {
   await page.click('#latest a');
   await sleep(5200);
   await page.screenshot({ path: '/tmp/inside-live.png' });
+  check('says in words what is happening', /^(Opening|Reading|Searching|Saving|Thinking|Checking|Skipped|Writing)/.test(await page.evaluate(() => verb.textContent)), await page.evaluate(() => doing.innerText.replace(/\s+/g, ' ')));
+  let sawCode = false, sawDraft = false, sawPaper = false;
   const onTarget = (s) => s.url.includes('4010') && s.title.includes('Honeypot') && s.boxes.length > 2;
   let mid;
   for (let i = 0; i < 25; i++) { mid = await (await fetch(base + '/api/state')).json(); if (mid.slots.some(onTarget)) break; await sleep(200); }
@@ -49,9 +51,15 @@ try {
   check('a browser is on the target', mid.slots.some(onTarget), JSON.stringify(mid.slots.map((s) => s.url)));
 
   let done = null;
-  for (let i = 0; i < 60 && !done; i++) { await sleep(1000); const s = await (await fetch(base + '/api/state')).json(); if (['done', 'failed'].includes(s.tasks[0].status)) done = s; }
+  for (let i = 0; i < 110 && !done; i++) { await sleep(400);
+    const now = await page.evaluate(() => ({ code: !writer.hidden && !writer.classList.contains('paper'), paper: !writer.hidden && writer.classList.contains('paper'), addr: addr.textContent, page: view.stage.kind === 'page' }));
+    if (now.code && !sawCode) { sawCode = true; await page.screenshot({ path: '/tmp/live-code.png' }); }
+    if (now.paper && !sawPaper) { sawPaper = true; await page.screenshot({ path: '/tmp/live-paper.png' }); }
+    if (/draft/.test(now.addr) && now.page && !sawDraft) { sawDraft = true; await sleep(300); await page.screenshot({ path: '/tmp/live-draft.png' }); }
+    const s = await (await fetch(base + '/api/state')).json(); if (['done', 'failed'].includes(s.tasks[0].status)) done = s; }
   check('task finished', done?.tasks[0].status === 'done', done?.tasks[0].error || '');
   const t = await (await fetch(`${base}/api/tasks/${done.tasks[0].id}`)).json();
+  check('the build is written, opened and reviewed on screen', sawCode && sawDraft && sawPaper, JSON.stringify({ sawCode, sawDraft, sawPaper }));
   check('dossier written', !!t.dossier);
   check('reader/forker skipped without repo', t.agents.reader.status === 'skipped' && t.agents.forker.status === 'skipped');
   check('brain grew', done.brainCount >= 2, String(done.brainCount));
@@ -70,7 +78,9 @@ try {
   check('database has finds, an article with a headline and a live build', data.finds.length >= 6 && data.articles[0].title === 'Scripted headline about fee splits' && data.builds[0].live === true);
   check('everything is linked, to things that exist', ['from', 'led to', 'used in', 'similar'].every((w) => data.links.some((l) => l.why === w)) && data.links.every((l) => ids.has(l.a) && ids.has(l.b)), JSON.stringify(data.links.map((l) => l.why)));
   const built = await fetch(`${base}/builds/${t.id}`);
-  check('build out served in a sealed sandbox', built.ok && /sandbox allow-scripts; default-src 'none'/.test(built.headers.get('content-security-policy')) && (await built.text()).includes('bees'));
+  check('build out served in a sealed sandbox', built.ok && /sandbox allow-scripts; default-src 'none'/.test(built.headers.get('content-security-policy')) && (await built.text()).includes('No bees yet'));
+  check('its typefaces load for a sealed page', (await fetch(base + '/fonts/build/archivo.woff2')).headers.get('access-control-allow-origin') === '*');
+  { const p = await browser.newPage(); await p.goto(`${base}/builds/${t.id}`); await sleep(500); check('and are really used', await p.evaluate(() => [...document.fonts].some((f) => f.family.includes('Archivo') && f.status === 'loaded'))); await p.close(); }
   const sheet = data.finds.find((f) => f.sheet).sheet;
   check('styles measured', sheet.background[0].v.startsWith('#') && sheet.fonts.length > 0);
   check('dataset needs the key', (await fetch(base + '/api/dataset')).status === 401);
@@ -101,6 +111,22 @@ try {
   const before = await page.evaluate(() => S.roles.map((r) => [F.crew[r.id].x, F.crew[r.id].y]));
   await sleep(900);
   check('every bee keeps moving', await page.evaluate((b) => S.roles.every((r, i) => Math.hypot(F.crew[r.id].x - b[i][0], F.crew[r.id].y - b[i][1]) > 1), before));
+  // the same moment for everyone, and looking again does not start it over
+  const other = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await other.goto(`${base}/#run-${t.id}`);
+  await sleep(2500);
+  const two = await Promise.all([page, other].map((p) => p.evaluate(() => [document.getElementById("when").textContent, addr.textContent, Math.floor(clock() / 1.9)])));
+  check('two visitors see the same moment', two[0][1] === two[1][1] && two[0][2] === two[1][2] && /Recording/.test(two[0][0]), JSON.stringify(two));
+  const place = (p) => p.evaluate(() => { const m = /(\d+):(\d+) of (\d+):(\d+)/.exec(document.getElementById("when").textContent).slice(1).map(Number); return { at: m[0] * 60 + m[1], of: m[2] * 60 + m[3], now: clock() }; });
+  const was = await place(other);
+  await other.evaluate(() => { location.hash = ''; });
+  await sleep(1500);
+  await other.evaluate((id) => { location.hash = '#run-' + id; }, t.id);
+  await sleep(1500);
+  const is = await place(other);
+  const gone = ((is.at - was.at) % is.of + is.of) % is.of;
+  check('going back in carries on, not over', Math.abs(gone - (is.now - was.now)) <= 1.6, JSON.stringify([was, is]));
+  await other.close();
   check('click steps inside', await page.evaluate(() => view.state === 'open' && location.hash.startsWith('#run-')));
   await page.screenshot({ path: '/tmp/inside-playback.png' });
   const shape = () => page.evaluate(() => { const p = pic.getBoundingClientRect(), d = desk.getBoundingClientRect(); return { ratio: p.width / p.height, natural: pic.naturalWidth / pic.naturalHeight, inside: p.left >= d.left && p.right <= d.right && p.top >= d.top && p.bottom <= d.bottom + 1 }; });
@@ -132,6 +158,18 @@ try {
   await sleep(1200);
   await page.screenshot({ path: '/tmp/build.png' });
   check('build opens in the reader with its links', await page.evaluate(() => !!document.querySelector('.live') && document.querySelectorAll('.wired a').length >= 1));
+  // build it again, from the reader
+  await page.click('.redo');
+  await sleep(1500);
+  check('a rebuild runs live', await page.evaluate(() => view.live && S.tasks[0].redo && location.hash.startsWith('#run-')));
+  await page.screenshot({ path: '/tmp/rebuild.png' });
+  let again;
+  for (let i = 0; i < 60; i++) { await sleep(500); again = await (await fetch(`${base}/api/tasks/${t.id}`)).json(); if (again.status === 'done' && again.recording) break; }
+  check('and lands with the research kept', again.status === 'done' && again.findings.scout === t.findings.scout && again.recording.events.length > 40 && again.build, `${again.status}, ${again.recording?.events.length} events`);
+  await page.goto(base + '/#database');
+  await sleep(300);
+  await page.goto(base + '/#build-' + t.id);
+  await sleep(900);
   await page.keyboard.press('Escape');
   await sleep(200);
   check('closing returns to the database', await page.evaluate(() => location.hash === '#database' && dossier.hidden));

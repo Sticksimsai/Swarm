@@ -1,9 +1,10 @@
 // The queue and the pipeline: one summon in, seven subagents across it, one dossier out.
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, bus, save, emit, bump, log, newId, brainSave, brainSearch, playbook, styleSave, archiveRun, describe, prunePictures, runDir, taskSummary } from './store.js';
+import { db, bus, save, emit, bump, log, newId, brainSave, brainSearch, playbook, styleSave, archiveRun, describe, prunePictures, runDir, loadRun, taskSummary } from './store.js';
 import { slots } from './browsers.js';
-import { runAgent, live, mock, MODEL, MODELS } from './agent.js';
+import { FONTS, releaseDraft, dropDraft } from './build.js';
+import { runAgent, live, mock, MODEL, MODELS, BUILD_MODEL } from './agent.js';
 import { buildTools } from './tools.js';
 import * as github from './github.js';
 import { xReply, xReplyEnabled } from './x.js';
@@ -22,7 +23,7 @@ export const ROLES = [
   { id: 'mapper', name: 'Mapper', job: 'Tears down the product', browser: true, web: true, tools: ['browser_open', 'brain_search', 'brain_save'] },
   { id: 'reader', name: 'Reader', job: 'Reads the code', browser: true, tools: ['github_repo', 'github_list_dir', 'github_read_file', 'browser_open', 'brain_save'] },
   { id: 'forker', name: 'Forker', job: 'Forks it', tools: [] },
-  { id: 'builder', name: 'Builder', job: 'Builds our version', maxTokens: 20000, tools: ['brain_search', 'publish_build', 'github_list_dir', 'github_read_file', 'fork_write_file', 'brain_save'] },
+  { id: 'builder', name: 'Builder', job: 'Builds our version', browser: true, model: BUILD_MODEL, effort: 'high', maxSteps: 18, maxTokens: 60000, tools: ['brain_search', 'publish_build', 'edit_build', 'try_build', 'github_list_dir', 'github_read_file', 'fork_write_file', 'brain_save'] },
   { id: 'scribe', name: 'Scribe', job: 'Writes the dossier', tools: [] },
   { id: 'learner', name: 'Learner', job: 'Turns the run into lessons', tools: ['brain_search', 'brain_save'] },
 ];
@@ -101,13 +102,38 @@ const PROMPTS = {
   hunter: (t) => `${brief(t, 'hunter')}\n\nYOUR JOB: find the official source code repository. Follow links from the target, its website and its docs. Then verify it is the real one and not a copy: is it linked from the official site or account, how old is it, does the commit history look genuine, is it a fork of something else? Put "owner/name" in the repo field of finish only if you are confident. If the project is closed source, say so.`,
   mapper: (t) => `${brief(t, 'mapper')}\n\nYOUR JOB: open the product itself (its site or app) and map it from the outside. What does it do? What are the main features and user flows? What are the visible mechanics (fees, rules, numbers)? What does it look and feel like? Save one or two reusable patterns to the brain.`,
   reader: (t) => `${brief(t, 'reader')}\n\n${prior(t, ['scout', 'hunter', 'mapper'])}\n\nThe repository is ${t.repo}.\n\nYOUR JOB: read the code. Explain the architecture and stack. Compare what is actually built with what the project claims (list anything promised that is missing or empty). State the licence and what it allows. Flag anything dangerous to run, such as code that reads keys or wallets or calls out to unexpected servers. You cannot run code, only read it.`,
-  builder: (t) => `${brief(t, 'builder')}\n\n${prior(t, ['scout', 'mapper', 'reader'])}\n\n${t.fork ? `The swarm has forked the repository to ${t.fork}.` : `There is no fork for this target (${t.agents.forker ? t.agents.forker.note : 'none'}).`}\n\nStyles measured from the original's pages by the browser (share of area, typefaces, sizes, corners):
+  builder: (t) => `${brief(t, 'builder')}
+
+${prior(t, ['scout', 'mapper', 'reader'])}
+
+${t.fork ? `The swarm has forked the repository to ${t.fork}.` : 'There is no fork for this target.'}
+
+Styles measured from the original's pages by the browser (share of area, typefaces, sizes, corners):
 ${JSON.stringify((t.styles || []).slice(0, 3)).slice(0, 2600) || 'none measured'}
 Learn from why they work, such as contrast, scale and density. Do not reuse the same colours and typefaces together.
+${t.previous ? `\nThis is a rebuild. Last time the swarm made "${t.previous}" and it was not good enough. Do not patch that idea's look: start from a new concept, and aim much higher on both looks and depth.\n` : ''}
+YOUR JOB: make the swarm's own version, a working single page someone would share because it is that good. This is the part of the run people judge, so take the care a senior designer and engineer would. The economy rule does not apply to you: use your steps.
 
-YOUR JOB: make the swarm's own version. First search the brain for earlier finds that would help and use them. Then:
-1. Build it: a working single-page prototype of the one feature that matters most, published with publish_build. Make it genuinely usable, with believable sample data clearly marked as sample. Give it its own name, look and words: nothing taken from the original's branding, and never anything that could be mistaken for the original. No sign-in, payment, wallet or personal-data fields.
-2. Finish with the plan in markdown, starting with a "# " headline naming the build and what it does. Say what to keep, what to fix and what to add next, in order.${t.fork ? ' Also write the plan into the fork as SWARM.md using fork_write_file.' : ''}`,
+1. Search the brain once for finds that help.
+2. Decide on the idea before writing code: the one feature that matters most, what is better about ours, and a visual concept that comes from this subject's own world (its materials, places, instruments, signage), not from "a modern web app". Name the build. Pick a palette of four to six exact colours with one clearly dominant, and one or two typefaces that suit it.
+3. publish_build a complete first draft. You get pictures back.
+4. Review it hard. Compare it with the best work you know in that genre. List what looks generic, cramped, misaligned, flat, empty or unfinished, then fix all of it with edit_build. Do at least two such rounds, and rewrite it with publish_build if the concept itself is weak.
+5. Use try_build to go through the main thing a visitor does, start to finish, and once at phone size. Fix what breaks.
+6. Finish with the plan in markdown, starting with a "# " headline naming the build and what it does. Say what to keep, what to fix and what to add next, in order.${t.fork ? ' Also write the plan into the fork as SWARM.md using fork_write_file.' : ''}
+
+What good means here:
+- It works, with depth: real logic, real state, several things to do, and sensible results for odd input. Empty, loading, success and failure states are designed too. A game needs juice: easing, particles, impact, sound made with WebAudio (off until asked), a difficulty curve and a proper end screen.
+- The first screen shows the thing itself, already alive, not a headline about it with buttons underneath.
+- One bold idea carried through everything. The rest stays quiet.
+- Draw real artwork: detailed SVG, canvas scenes, shaders, generated textures and data drawings. Never emoji as icons, grey boxes or "image here".
+- Type has a clear scale with real contrast in size. Spacing follows a rhythm. Everything lines up. Text is easy to read against its background.
+- Motion explains or rewards. Controls respond to hover, press and keyboard focus. Respect prefers-reduced-motion.
+- It fills a wide desktop properly and is just as good on a phone, with no sideways scrolling and targets a thumb can hit.
+- Avoid the tells of a generated page: purple-to-blue gradients, glass cards, rows of three identical rounded cards, a pill label above the headline, everything centred, cream with a serif and terracotta, black with one neon accent, all-caps mini labels, filler copy.
+
+Typefaces you can use by name with no import, all variable unless marked: ${FONTS.map((f) => `${f.name} (${f.feel}${f.weight === '400' ? ', one weight' : ''}${f.stretch ? `, font-stretch ${f.stretch}` : ''})`).join('; ')}. System fonts also work.
+
+Limits: one HTML document under 120 KB, no network, no outside files or libraries, no localStorage. No sign-in, payment, wallet or personal-data fields. Sample data must be believable and quietly marked as sample. Give it its own name, look and words: nothing from the original's branding, characters or artwork, and never anything that could be mistaken for the original.`,
   scribe: (t) => `${brief(t, 'scribe')}\n\n${prior(t, ['scout', 'hunter', 'mapper', 'reader', 'builder'])}\n\nRepository: ${t.repo || 'none found'}${t.repoLicence ? ` (licence: ${t.repoLicence})` : ''}\nFork: ${t.fork ? `https://github.com/${t.fork}` : `none (${t.agents.forker ? t.agents.forker.note : ''})`}\n\nYOUR JOB: write the final dossier in markdown for a reader who did not see any of the above. Start with a "# " headline that states the main thing you found, like a news headline. Then sections: "Verdict" (three sentences at most), "What it claims", "Who is behind it", "The code" (does it match the hype?), "How it works", "Red flags", "The swarm's version", "Sources" (URLs). Keep only what the other agents actually found; where they found nothing, say so.`,
 };
 
@@ -118,7 +144,11 @@ let rec = null;
 bus.on('event', ({ type, data }) => {
   if (!rec) return;
   const push = (t, d) => rec.events.length < 2500 && rec.events.push([Date.now() - rec.t0, t, d]);
-  if (type === 'log') {
+  if (type === 'code') {
+    if (Date.now() - (rec.wrote || 0) < 1300) return; // enough to watch again later
+    rec.wrote = Date.now();
+    push('code', { id: data.id, tool: data.tool, text: data.text });
+  } else if (type === 'log') {
     push('log', { role: data.role, kind: data.kind, text: data.text });
     if (data.kind === 'error') (rec.task.problems ||= []).push(`${data.role}: ${data.text}`);
   } else if (type === 'agent') push('agent', { ...data });
@@ -129,13 +159,14 @@ bus.on('event', ({ type, data }) => {
   } else if (type === 'browser') {
     const { live: _live, ...meta } = data;
     const slot = slots[data.index];
+    const building = data.url.startsWith('swarm://');
     if (data.url !== rec.url[data.index]) { rec.url[data.index] = data.url; rec.taken[data.index] = 0; }
-    if (data.agentId && data.boxes.length && slot.frame && rec.taken[data.index] < 2 && rec.shots < 45) {
+    if (data.agentId && data.scanned && slot.frame && rec.taken[data.index] < (building ? 5 : 2) && rec.shots < rec.first + (building ? 80 : 45)) {
       const k = rec.shots++;
       rec.taken[data.index]++;
       fs.writeFile(path.join(runDir(rec.task.id), `${k}.jpg`), slot.frame, () => {});
       push('browser', { ...meta, shot: k });
-    } else if (!data.boxes.length || !data.agentId) push('browser', { ...meta, boxes: [] });
+    } else if (!data.scanned || !data.agentId) push('browser', { ...meta, boxes: [] });
   }
 });
 
@@ -153,8 +184,11 @@ async function runRole(task, roleId) {
     mark(task, roleId, 'working');
     const { tools, handlers } = buildTools({ names: role.tools, slot, task });
     const res = await runAgent({
-      model: task.model,
+      model: role.model || task.model,
       maxTokens: role.maxTokens,
+      maxSteps: role.maxSteps,
+      effort: role.effort,
+      onCode: (tool, text) => emit('code', { id: roleId, taskId: task.id, tool, text }),
       system: SYSTEM(role),
       prompt: PROMPTS[roleId](task),
       tools,
@@ -205,6 +239,48 @@ function skip(task, roleId, why) {
   log(roleId, 'info', why, task.id);
 }
 
+// The draft replaces whatever visitors could see only once the Builder has stopped working on it.
+async function build(task) {
+  dropDraft(task.id);
+  const res = await runRole(task, 'builder');
+  if (task.draft && releaseDraft(task.id)) task.build = { title: task.draft, at: Date.now() };
+  delete task.draft;
+  return res;
+}
+
+// A finished swarm can have its build out made again from the research it already has.
+export function rebuild(id) {
+  const task = db.tasks.find((t) => t.id === id);
+  if (!task || !loadRun(id).dossier) throw new Error('Only a finished swarm can be rebuilt');
+  if (task.status !== 'done') throw new Error('That swarm is already busy');
+  task.redo = true;
+  task.status = 'queued';
+  save();
+  emit('task', taskSummary(task));
+  setImmediate(kick);
+  return task;
+}
+async function runRebuild(task) {
+  const old = loadRun(task.id);
+  task.status = 'running';
+  task.startedAt = Date.now();
+  Object.assign(task, { findings: { ...old.findings }, dossier: old.dossier, styles: old.styles || [] });
+  if (task.build) task.previous = task.build.title;
+  // keep the recording up to where the old build began, then carry on from there
+  const events = (old.recording && old.recording.events) || [];
+  const cut = events.findIndex((e) => e[1] === 'agent' && e[2].id === 'builder' && e[2].status === 'working');
+  const kept = cut < 0 ? events : events.slice(0, cut);
+  const shots = Math.max(-1, ...events.filter((e) => e[2].shot != null).map((e) => e[2].shot)) + 1;
+  rec = { task, t0: Date.now() - (kept.length ? kept[kept.length - 1][0] : 0), events: kept, shots, first: shots, url: {}, taken: {} };
+  for (const r of ROLES) setAgent(r.id, { status: ['builder', 'scribe'].includes(r.id) ? 'waiting' : (task.agents[r.id] || {}).status || 'done', taskId: task.id, action: '', tokens: 0, context: 0, tools: 0 });
+  emit('task', taskSummary(task));
+  log('system', 'info', `Building ${task.previous || 'our version'} again, better`, task.id);
+  const res = await build(task);
+  if (!res) { task.findings.builder = old.findings.builder; return; }
+  const scribe = await runRole(task, 'scribe');
+  if (scribe) task.dossier = scribe.report;
+}
+
 async function runTask(task) {
   task.status = 'running';
   task.startedAt = Date.now();
@@ -214,7 +290,7 @@ async function runTask(task) {
   task.pages = 0;
   task.lessons = 0;
   fs.mkdirSync(runDir(task.id), { recursive: true });
-  rec = { task, t0: Date.now(), events: [], shots: 0, url: {}, taken: {} };
+  rec = { task, t0: Date.now(), events: [], shots: 0, first: 0, url: {}, taken: {} };
   const pagesBefore = db.stats.pages;
   task.countPages = () => db.stats.pages - pagesBefore;
   for (const r of ROLES) setAgent(r.id, { status: 'waiting', taskId: task.id, action: '', tokens: 0, context: 0, tools: 0 });
@@ -264,7 +340,7 @@ async function runTask(task) {
   }
 
   // Phase 4 and 5: design the swarm's version, then write it all up.
-  await runRole(task, 'builder');
+  await build(task);
   const scribe = await runRole(task, 'scribe');
   if (!scribe) throw new Error(`The dossier could not be written (${task.agents.scribe.note})`);
 
@@ -329,10 +405,10 @@ export async function kick() {
   }
   running = task;
   try {
-    await runTask(task);
+    await (task.redo ? runRebuild(task) : runTask(task));
     task.status = 'done';
     log('system', 'info', 'Article ready', task.id);
-    if (task.tweetId && xReplyEnabled && PUBLIC_URL) {
+    if (!task.redo && task.tweetId && xReplyEnabled && PUBLIC_URL) {
       try {
         await xReply(task.tweetId, `Swarm article: ${PUBLIC_URL}/#run-${task.id}`);
         log('system', 'info', 'Replied on X with the dossier link', task.id);
@@ -341,14 +417,16 @@ export async function kick() {
       }
     }
   } catch (e) {
-    task.status = 'failed';
-    task.error = (e && e.message ? e.message : String(e)).slice(0, 300);
+    task.status = task.redo ? 'done' : 'failed';
+    if (!task.redo) task.error = (e && e.message ? e.message : String(e)).slice(0, 300);
     log('system', 'error', `Run failed: ${task.error}`, task.id);
   } finally {
     task.finishedAt = Date.now();
     if (task.countPages) task.pages = task.countPages();
     delete task.countPages;
     delete task.problems;
+    delete task.previous;
+    delete task.redo;
     const recording = rec && { browsers: slots.length, events: rec.events };
     rec = null;
     try {

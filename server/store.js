@@ -17,6 +17,10 @@ try {
   /* first run */
 }
 for (const t of db.tasks) {
+  if (t.redo && t.status !== 'done') { // a rebuild was cut off: the finished run is still on disk
+    t.status = 'done';
+    for (const k of ['redo', 'findings', 'dossier', 'styles', 'draft']) delete t[k];
+  }
   if (t.status === 'running') {
     t.status = 'failed';
     t.error = 'Interrupted by a restart';
@@ -223,7 +227,7 @@ export function database() {
   const lessons = db.brain.filter((b) => b.kind !== 'dossier').slice(-500);
   const styles = db.styles.slice(-200);
   const runs = db.tasks.filter((t) => t.article || t.plan || t.build).slice(-300);
-  const key = [lessons.length, (lessons.at(-1) || {}).id, styles.length, (styles.at(-1) || {}).at, runs.length, (runs.at(-1) || {}).id, runs.filter((t) => t.article).length].join();
+  const key = [lessons.length, (lessons.at(-1) || {}).id, styles.length, (styles.at(-1) || {}).at, runs.length, (runs.at(-1) || {}).id, runs.filter((t) => t.article).length, runs.map((t) => (t.build ? t.build.at || 1 : 0)).join('.')].join();
   if (cache.key === key) return cache.value;
   const finds = [
     ...lessons.map((b) => ({ id: 'f-' + b.id, kind: b.kind, title: b.title, text: b.content, taskId: b.taskId, at: b.at })),
@@ -290,6 +294,7 @@ export function taskSummary(t) {
     fork: t.fork || null,
     error: t.error || null,
     build: t.build ? t.build.title : null,
+    redo: !!t.redo,
     agents: Object.fromEntries(Object.entries(t.agents || {}).map(([id, a]) => [id, { status: a.status, note: a.note }])),
   };
 }
