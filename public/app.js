@@ -15,7 +15,7 @@ const short = (t) => t.replace(/^https?:\/\/(www\.)?/, '').replace(/\?.*$/, '').
 const S = { config: {}, roles: [], agents: {}, slots: [], tasks: [], stats: {}, brainCount: 0, styleCount: 0, log: [] };
 // Swarms go by their own names outside. What one is about only shows once you are in it.
 const name = (t) => `Swarm v${t.seq + 1}`;
-const about = (t) => { const m = /^https?:\/\/(?:x|twitter)\.com\/([^/]+)\/status/.exec(t.target); return m ? `@${m[1]} on X` : short(t.target); };
+const about = (t) => { const m = /^https?:\/\/(?:x|twitter)\.com\/([^/]+)\/status/.exec(t.target); return m ? (m[1] === 'i' ? 'a post on X' : `@${m[1]} on X`) : short(t.target); };
 const crewName = (id) => `v${S.roles.findIndex((r) => r.id === id) + 1}_swarm`;
 const STATUS_REDO = 'building again';
 const STATUS = { done: 'finished', running: 'working', queued: 'queued', failed: 'stopped' };
@@ -67,6 +67,7 @@ function renderTop() {
   const c = S.config;
   $('key').disabled = !c.summonNeedsKey;
   $('summon').querySelector('button').disabled = !c.summonAvailable;
+  $('target').placeholder = c.xHandle ? `Paste a link, or tag @${c.xHandle} under any post on X` : 'Paste a link or project name to summon a swarm';
   if (c.browserError) notice('Browsers are offline: ' + c.browserError);
   else if (c.mode === 'no-key') notice('Add ANTHROPIC_API_KEY to start the agents. Summons queue up until then.');
   else if (c.mode === 'test') notice('Test model: browsers and pipeline are real, the text is scripted.');

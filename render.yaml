@@ -29,7 +29,13 @@ services:
         sync: false
       - key: FORK_ENABLED
         value: "0"
-      - key: X_BEARER_TOKEN
+      - key: X_API_KEY       # these four switch on tagging and replies on X
         sync: false
-      - key: X_HANDLE
+      - key: X_API_SECRET
         sync: false
+      - key: X_ACCESS_TOKEN
+        sync: false
+      - key: X_ACCESS_SECRET
+        sync: false
+      - key: X_MAX_PER_DAY   # swarms started from X per day
+        value: "10"

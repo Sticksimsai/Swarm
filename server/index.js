@@ -7,10 +7,10 @@ import { db, bus, recentLog, taskSummary, loadRun, runDir, lessonCount, publicSt
 import { slots, startBrowsers, stopBrowsers, browserError } from './browsers.js';
 import * as browsers from './browsers.js';
 import { MODEL, live, mock } from './agent.js';
-import { ROLES, agents, publicAgent, config, enqueue, rebuild, startQueue, runsToday } from './orchestrator.js';
+import { ROLES, agents, publicAgent, config, enqueue, rebuild, summonFromX, startQueue, runsToday } from './orchestrator.js';
 import { readBuild, dress, HEADERS } from './build.js';
 import { forkEnabled } from './github.js';
-import { startListener, xListening, xReplyEnabled, xSearchEnabled, xHandle } from './x.js';
+import { startListener, xSearchEnabled, xState } from './x.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
@@ -30,6 +30,12 @@ app.get(['/', '/index.html'], (_req, res) => res.set('Cache-Control', 'no-cache'
 
 app.use(express.static(PUBLIC, { maxAge: 0, setHeaders: (res, file) => { if (file.endsWith('.woff2')) res.set({ 'Cache-Control': 'public, max-age=31536000', 'Access-Control-Allow-Origin': '*' }); } }));
 
+// Short links for posts: /v4 opens Swarm v4.
+app.get(/^\/v(\d{1,6})$/, (req, res) => {
+  const t = db.tasks.find((x) => x.seq + 1 === Number(req.params[0]));
+  res.redirect(302, t ? `/#run-${t.id}` : '/');
+});
+
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
 function snapshot() {
@@ -39,10 +45,8 @@ function snapshot() {
       mode: mock ? 'test' : live ? 'live' : 'no-key',
       browsers: slots.length,
       browserError: browsers.browserError,
-      xListening,
       xSearch: xSearchEnabled,
-      xReply: xReplyEnabled,
-      xHandle,
+      xHandle: xState.handle,
       forkEnabled,
       scout: config.scout,
       dailyCap: config.dailyCap,
@@ -156,13 +160,7 @@ await startBrowsers();
 app.listen(PORT, () => {
   console.log(`[swarm] http://localhost:${PORT}  mode=${mock ? 'test' : live ? 'live' : 'no-key'} model=${MODEL}`);
   if (browserError) console.log('[swarm] browsers unavailable:', browserError);
-  startListener((summon) => {
-    try {
-      enqueue(summon);
-    } catch (e) {
-      console.error('[x] summon dropped:', e.message);
-    }
-  });
+  startListener(summonFromX);
   startQueue();
 });
 

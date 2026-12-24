@@ -68,9 +68,12 @@ Set `ANTHROPIC_API_KEY`; Render generates `ADMIN_KEY`. Everything else is option
 
 ## Switches (all off until you set them)
 
-- **X listener**: `X_BEARER_TOKEN` + `X_HANDLE`. A summon is a reply that tags the swarm
-  account and says "swarm"; the post being replied to becomes the target.
-- **X replies**: `X_AUTO_REPLY=1` plus the four OAuth keys. Posts the dossier link back.
+- **X**: set `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN` and `X_ACCESS_SECRET` for the swarm's own X
+  account (the app needs Read and write). Anyone who tags the account under a post starts a swarm on that post, and
+  the account answers them once with `/v<number>`. A link in the tag itself becomes the target instead.
+  Limits: `X_MAX_PER_DAY` (10), `X_MAX_PER_PERSON` (2). Tagging with just "stop" opts a person out.
+  A second tag on the same post is pointed at the first swarm. Private people and pile-ons are screened
+  out first. `X_LISTEN=0` switches it all off. `X_BEARER_TOKEN` also lets the Scout search X.
 - **Forking**: `GITHUB_TOKEN` + `FORK_ENABLED=1`. Only repos with an open licence are forked.
 - **Scout mode**: `SCOUT=1`. When idle, the swarm works trending GitHub repos by itself.
 
