@@ -16,7 +16,46 @@ const S = { config: {}, roles: [], agents: {}, slots: [], tasks: [], stats: {}, 
 // Swarms go by their own names outside. What one is about only shows once you are in it.
 const name = (t) => `Swarm v${t.seq + 1}`;
 const about = (t) => { const m = /^https?:\/\/(?:x|twitter)\.com\/([^/]+)\/status/.exec(t.target); return m ? `@${m[1]} on X` : short(t.target); };
+const crewName = (id) => `v${S.roles.findIndex((r) => r.id === id) + 1}_swarm`;
 const STATUS = { done: 'finished', running: 'working', queued: 'queued', failed: 'stopped' };
+
+// ---------- the bee ----------
+const BEE_BODY = new Path2D('M167 0H211V46H167zM371 0H415V46H371zM211 46H257V117H211zM325 46H371V117H325zM189 117H393V140H189zM167 140H415V163H167zM167 163H415V176H167zM167 176H220V186H167zM264 176H318V186H264zM362 176H415V186H362zM167 186H220V208H167zM265 186H318V208H265zM362 186H415V208H362zM167 208H220V219H167zM265 208H318V219H265zM362 208H415V219H362zM167 219H415V231H167zM167 231H415V253H167zM167 253H190V298H167zM213 253H370V298H213zM392 253H415V298H392zM167 343H415V366H167zM167 366H415V388H167zM167 388H415V396H167zM199 441H383V470H199zM232 470H350V496H232zM263 496H320V540H263z');
+const BEE_WING = new Path2D('M55 163H121V176H55zM460 163H527V176H460zM55 176H121V186H55zM460 176H527V186H460zM33 186H144V208H33zM438 186H549V208H438zM0 208H144V219H0zM438 208H582V219H438zM0 219H144V231H0zM438 219H583V231H438zM0 231H167V253H0zM415 231H582V253H415zM0 253H167V298H0zM415 253H582V298H415zM0 298H167V321H0zM415 298H582V321H415zM33 321H167V343H33zM415 321H549V343H415zM55 343H145V366H55zM437 343H527V366H437zM77 366H122V388H77zM460 366H505V388H460z');
+// Four wing positions, drawn once per size. The dark edge keeps a bee readable on any page.
+const hives = new Map();
+function bee(size, edge = true) {
+  const px = Math.max(6, Math.round(size * Math.min(2, devicePixelRatio || 1)));
+  const key = px + (edge ? 'e' : '');
+  if (hives.has(key)) return hives.get(key);
+  const frames = [1, 0.72, 0.4, 0.72].map((flap) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = Math.ceil(px * 1.14);
+    const x = c.getContext('2d');
+    const k = px / 583;
+    x.setTransform(k, 0, 0, k, px * 0.07, px * 0.105);
+    const wings = (fn) => { x.save(); x.translate(0, 250); x.scale(1, flap); x.translate(0, -250); fn(); x.restore(); };
+    x.lineJoin = 'miter';
+    if (edge) {
+      x.strokeStyle = x.fillStyle = '#000';
+      x.lineWidth = 60;
+      wings(() => { x.stroke(BEE_WING); x.fill(BEE_WING); });
+      x.stroke(BEE_BODY); x.fill(BEE_BODY);
+    }
+    x.strokeStyle = x.fillStyle = '#fff';
+    x.lineWidth = 2;
+    wings(() => { x.fill(BEE_WING); x.stroke(BEE_WING); });
+    x.fill(BEE_BODY); x.stroke(BEE_BODY);
+    return c;
+  });
+  hives.set(key, frames);
+  return frames;
+}
+function drawBee(ctx, x, y, size, beat, edge) {
+  const f = bee(size, edge)[STILL ? 0 : Math.floor(beat) & 3];
+  const d = size * 1.14;
+  ctx.drawImage(f, x - d / 2, y - d / 2, d, d);
+}
 
 // ---------- header ----------
 function notice(text) {
@@ -164,7 +203,7 @@ function layoutMap() {
   M.box = { x: (M.w - w) / 2, y: (free - w / M.aspect) / 2, w, h: w / M.aspect };
 }
 const seatOf = (t) => M.seats[t.seq % M.seats.length];
-const radiusOf = () => clamp(M.box.w / 230, 3.4, 5.6);
+const radiusOf = () => clamp(M.box.w / 64, 9, 22);
 
 function drawMap(now) {
   const t = now / 1000;
@@ -180,6 +219,7 @@ function drawMap(now) {
   const roomX = M.w * 0.49, roomY = Math.max(M.box.h * 0.8, Math.min(cy - 14, M.box.h * 1.15));
   const reach = 90;
   const shades = [[], [], []];
+  const flying = [];
   M.seats.forEach((p, i) => {
     const hx = M.box.x + p.nx * M.box.w, hy = M.box.y + p.ny * M.box.h;
     const lit = taken.has(i);
@@ -187,19 +227,23 @@ function drawMap(now) {
     if (!STILL && !lit) {
       // now and then a bee leaves its letter, flies a loop round the name and comes home
       if (t > p.back && t > p.out) {
-        const away = M.flown || Math.random() > 0.07; // some are already out when you arrive
-        p.out = away ? t + 5 + Math.random() * 200 : t;
+        const away = M.flown || Math.random() > (M.w < 860 ? 0.02 : 0.05); // some are already out when you arrive
+        p.out = away ? t + 5 + Math.random() * (M.w < 860 ? 700 : 280) : t;
         p.back = p.out + 5 + Math.random() * 9;
       }
       if (t > p.out && t < p.back) {
         const q = p.a + (t - p.out) * p.s * 0.75;
         tx = cx + (Math.cos(q) * 0.82 + Math.cos(q * 2.3 + p.a) * 0.2) * roomX;
         ty = cy + (Math.sin(q * 1.4 + p.nx * 5) * 0.75 + Math.sin(q * 3.1) * 0.2) * roomY;
+        flying.push(p);
+        p.aloft = true;
         pull = 0.0035;
         drag = 0.95;
         p.vx += Math.cos(t * 9 * p.s + p.a * 7) * 0.22; // the wobble of flight
         p.vy += Math.sin(t * 11 * p.s + p.a * 3) * 0.22;
       } else {
+        p.aloft = p.aloft && Math.hypot(hx - p.x, hy - p.y) > 14; // stays a bee until it lands
+        if (p.aloft) flying.push(p);
         const buzz = M.box.w / 760;
         tx += (Math.sin(t * 5.2 * p.s + p.a * 9) + Math.sin(t * 2.1 + p.a * 4)) * buzz * 0.6;
         ty += (Math.cos(t * 4.7 * p.s + p.a * 5) + Math.cos(t * 1.7 + p.a * 8)) * buzz * 0.6;
@@ -213,7 +257,7 @@ function drawMap(now) {
       p.x += p.vx;
       p.y += p.vy;
     }
-    if (!lit) shades[(i * 7) % 10 < 5 ? 2 : (i * 7) % 10 < 8 ? 1 : 0].push(p);
+    if (!lit && !p.aloft) shades[(i * 7) % 10 < 5 ? 2 : (i * 7) % 10 < 8 ? 1 : 0].push(p);
   });
   M.flown = true;
   const size = clamp(M.box.w / 490, 0.95, 3) * Math.min(k, 4);
@@ -226,26 +270,30 @@ function drawMap(now) {
       if (k > 1.6) { m2.beginPath(); m2.arc(x, y, w * 0.6, 0, 6.283); m2.fill(); } else m2.fillRect(x - w / 2, y - w / 2, w, w);
     }
   });
+  const small = clamp(M.box.w / 95, 7, 14) * Math.min(k, 3);
+  for (const p of flying) { const x = X(p.x), y = Y(p.y); if (x > -20 && y > -20 && x < M.w + 20 && y < M.h + 20) drawBee(m2, x, y, small * (0.8 + p.s * 0.25), t * 22 + p.a * 9, false); }
   m2.fillStyle = m2.strokeStyle = '#fff';
   for (const r of S.tasks) {
     const p = seatOf(r);
     const x = X(p.x), y = Y(p.y);
-    let R = radiusOf(r) * Math.min(k, 3);
-    m2.fillStyle = '#000';
-    m2.beginPath(); m2.arc(x, y, R + 4, 0, 6.283); m2.fill();
-    m2.fillStyle = '#fff';
+    const R = radiusOf() * Math.min(k, 2.4);
+    const at = M.hot === r ? 1.35 : 1;
     if (r.status === 'running') {
-      R *= 1 + 0.14 * Math.sin(t * 6);
-      for (let j = 0; j < 3; j++) { const q = (t * 0.45 + j / 3) % 1; m2.globalAlpha = (1 - q) * 0.9; m2.lineWidth = 1; m2.beginPath(); m2.arc(x, y, R + 4 + q * 44, 0, 6.283); m2.stroke(); }
+      m2.lineWidth = 1;
+      for (let j = 0; j < 3; j++) { const q = (t * 0.45 + j / 3) % 1; m2.globalAlpha = 1 - q; m2.beginPath(); m2.arc(x, y, R + q * 46, 0, 6.283); m2.stroke(); }
       m2.globalAlpha = 1;
     }
-    m2.beginPath(); m2.arc(x, y, R, 0, 6.283);
-    if (r.status === 'failed' || r.status === 'queued') { m2.lineWidth = 1.2; m2.stroke(); } else m2.fill();
+    m2.fillStyle = '#000';
+    m2.beginPath(); m2.arc(x, y, R * 1.22 * at, 0, 6.283); m2.fill();
+    m2.fillStyle = '#fff';
+    m2.globalAlpha = r.status === 'queued' || r.status === 'failed' ? 0.5 : 1;
+    drawBee(m2, x, y + Math.sin(t * 2.4 + r.seq) * 1.6, R * 2 * at, t * (r.status === 'running' ? 26 : 9) + r.seq, false);
+    m2.globalAlpha = 1;
   }
   // name the newest swarm, so there is always one to aim for
   const last = S.tasks.reduce((a, b) => (!a || b.seq > a.seq ? b : a), null);
   if (last && k < 1.05 && !M.hot && M.w > 860) {
-    const p = seatOf(last), R = radiusOf(last);
+    const p = seatOf(last), R = radiusOf();
     const up = p.y < M.box.y + M.box.h / 2;
     const y1 = up ? M.box.y - 26 : M.box.y + M.box.h + 28;
     const right = p.x < M.w / 2;
@@ -260,7 +308,7 @@ function drawMap(now) {
 function nearest(x, y) {
   let best = null, bd = 1e9;
   for (const t of S.tasks) { const p = seatOf(t); const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = t; } }
-  return best && bd < Math.max(TOUCH ? 24 : 13, radiusOf(best) + 6) ? best : null;
+  return best && bd < Math.max(TOUCH ? 24 : 13, radiusOf() + 5) ? best : null;
 }
 let intent = 0;
 map.addEventListener('pointermove', (e) => {
@@ -287,7 +335,7 @@ map.addEventListener('click', (e) => { const r = map.getBoundingClientRect(); co
 
 // ---------- diving into a swarm ----------
 const inside = $('inside');
-const view = { state: 'closed', id: null, live: false, agents: {}, slots: [], token: 0, base: '' };
+const view = { state: 'closed', id: null, live: false, agents: {}, slots: [], token: 0, pics: {}, focus: 0, pinned: false };
 function setOrigin(t) {
   const p = seatOf(t);
   const r = map.getBoundingClientRect();
@@ -326,34 +374,36 @@ inside.addEventListener('click', () => { if (view.state === 'peek') location.has
 
 async function loadView(t) {
   const token = ++view.token;
-  Object.assign(view, { id: t.id, live: t.status === 'running', agents: {}, slots: [] });
+  Object.assign(view, { id: t.id, live: t.status === 'running', agents: {}, slots: [], pics: {}, focus: 0, pinned: false });
   for (const r of S.roles) view.agents[r.id] = view.live ? { ...S.agents[r.id] } : { status: 'waiting' };
   $('now').textContent = '';
+  $('blank').textContent = '';
+  $('pic').removeAttribute('src');
   heading(t);
   renderMinds();
   if (view.live) {
     view.slots = S.slots.map((s) => ({ ...s, boxes: [] }));
-    renderPanes();
+    const busy = view.slots.find((s) => s.agentId);
+    if (busy) view.focus = busy.index;
+    renderTabs();
     S.log.filter((l) => l.taskId === t.id).forEach(addLog);
     view.slots.forEach((s) => loadShot(s.index));
-    settleLayout();
+    release();
     return;
   }
-  renderPanes(1);
-  settleLayout();
-  if (t.status === 'queued') { $('now').textContent = 'Queued. This swarm starts when the one before it finishes.'; return; }
+  renderTabs();
+  release();
+  if (t.status === 'queued') { $('blank').textContent = 'Queued. This swarm takes off when the one before it lands.'; return; }
   const d = await fetch('/api/tasks/' + t.id).then((r) => r.json()).catch(() => null);
   if (token !== view.token) return;
   if (!d || !d.recording || !d.recording.events.length) {
     for (const r of S.roles) view.agents[r.id] = { ...(t.agents[r.id] || { status: 'skipped' }) };
     S.roles.forEach((r) => {
-      updateMind(r.id);
       const text = d && (d.findings[r.id] || (t.agents[r.id] || {}).note);
       if (text) put(r.id, 'think', String(text).replace(/[#*`]/g, '').slice(0, 420));
+      updateMind(r.id);
     });
-    document.querySelector('.pane .view').append(el('p', null, 'No pictures were kept for this swarm. Its dossier has everything it found.'));
-    $('now').textContent = t.error ? 'Stopped: ' + t.error : 'This swarm ran before recording began';
-    regroup();
+    $('blank').textContent = t.error ? 'This swarm stopped: ' + t.error : 'This swarm flew before recording began, so there are no pages to show. Its article has everything it found.';
     return;
   }
   play(t, d.recording, token);
@@ -361,16 +411,17 @@ async function loadView(t) {
 function heading(t) {
   $('vTitle').textContent = name(t);
   $('vFacts').textContent = [about(t), view.live ? 'live' : STATUS[t.status], t.pages ? `${t.pages} pages read` : '', t.lessons ? `${t.lessons} lessons learned` : '', t.repo || ''].filter(Boolean).join(', ');
-  $('vDossier').href = '#dossier-' + t.id;
-  $('vDossier').hidden = t.status === 'queued';
+  $('vDossier').href = '#article-' + t.id;
+  $('vDossier').hidden = t.status !== 'done';
+  $('vBuild').href = '#build-' + t.id;
+  $('vBuild').hidden = !t.build;
 }
 
 // Play a recording back at about ten times the speed, with the long waits taken out.
 async function play(t, recording, token) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   view.slots = Array.from({ length: recording.browsers || 1 }, (_, index) => ({ index, agent: null, agentId: null, url: '', boxes: [] }));
-  renderPanes();
-  settleLayout();
+  renderTabs();
   const shots = recording.events.filter((e) => e[1] === 'browser' && e[2].shot != null);
   shots.slice(0, 6).forEach((e) => { new Image().src = `/runs/${t.id}/${e[2].shot}.jpg`; });
   while (token === view.token) {
@@ -381,11 +432,11 @@ async function play(t, recording, token) {
       if (wait > 12) await sleep(wait);
       if (token !== view.token) return;
       if (type === 'log') addLog(d);
-      else if (type === 'agent') { view.agents[d.id] = d; updateMind(d.id); regroup(); }
+      else if (type === 'agent') { view.agents[d.id] = d; updateMind(d.id); }
       else if (type === 'browser') {
         const s = { ...d, boxes: [] };
         view.slots[d.index] = s;
-        updatePane(s);
+        follow(s);
         if (d.shot != null) showPicture(d.index, `/runs/${t.id}/${d.shot}.jpg`).then((ok) => { if (ok && view.slots[d.index] === s) s.boxes = d.boxes; });
       }
     }
@@ -396,50 +447,41 @@ async function play(t, recording, token) {
   }
 }
 
-// ---------- browsers ----------
-function renderPanes(n = view.slots.length) {
-  document.querySelectorAll('.pane').forEach((p) => p.remove());
-  $('stage').classList.toggle('solo', n < 2);
-  const left = Math.ceil(n / 2);
-  for (let i = 0; i < n; i++) {
-    const s = view.slots[i] || { index: i, url: '' };
-    const pane = el('section', 'pane');
-    pane.id = 'pane' + i;
-    const bar = el('div', 'bar');
-    bar.append(el('b'), el('span'));
-    const box = el('div', 'view');
-    const img = el('img');
-    img.alt = '';
-    box.append(img);
-    pane.append(bar, box);
-    $(i < left ? 'wingL' : 'wingR').append(pane);
-    updatePane(s);
-  }
+// ---------- the browser, whole ----------
+function renderTabs() {
+  const box = $('tabs');
+  box.hidden = view.slots.length < 2;
+  box.replaceChildren(...view.slots.map((s) => {
+    const b = el('button', s.agentId ? 'busy' : '', s.agentId ? crewName(s.agentId) : `browser ${s.index + 1}`);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(view.focus === s.index));
+    b.onclick = () => { view.pinned = view.pinned && view.focus === s.index ? false : true; look(s.index); };
+    return b;
+  }));
+  const s = view.slots[view.focus];
+  $('addr').textContent = s && s.url && s.url !== 'about:blank' ? s.url.replace(/^https?:\/\//, '') : '';
 }
-function updatePane(s) {
-  const pane = $('pane' + s.index);
-  if (!pane) return;
-  pane.classList.toggle('busy', !!s.agent);
-  pane.querySelector('b').textContent = s.agent || 'Browser';
-  pane.querySelector('.bar span').textContent = s.url && s.url !== 'about:blank' ? short(s.url) : view.live ? 'waiting for an agent' : '';
+function look(index) {
+  view.focus = index;
+  if (view.pics[index]) $('pic').src = view.pics[index]; else $('pic').removeAttribute('src');
+  renderTabs();
 }
-const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-probe.canvas.width = 16;
-probe.canvas.height = 10;
-// Bright pages are shown as negatives, so the wall stays black.
+// Keep the browser someone is using in view, unless a tab was picked by hand.
+function follow(s) {
+  const now = view.slots[view.focus];
+  if (!view.pinned && s.agentId && s.index !== view.focus && !(now && now.agentId)) look(s.index);
+  else renderTabs();
+}
 async function showPicture(index, url) {
   const next = new Image();
   next.src = url;
   try { await next.decode(); } catch { return false; }
-  const img = document.querySelector(`#pane${index} img`);
-  if (!img) return false;
-  probe.drawImage(next, 0, 0, 16, 10);
-  const d = probe.getImageData(0, 0, 16, 10).data;
-  let sum = 0;
-  for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
-  img.classList.toggle('neg', sum / 480 > 128);
-  img.src = url;
-  await img.decode().catch(() => {});
+  view.pics[index] = url;
+  if (view.focus === index) {
+    $('blank').textContent = '';
+    $('pic').src = url;
+    await $('pic').decode().catch(() => {});
+  }
   return true;
 }
 // Live pictures: one in flight per browser; positions wait for the picture they were measured on.
@@ -447,7 +489,7 @@ const shots = {};
 const shotOf = (i) => (shots[i] ??= { busy: false, again: false, shown: 0, waiting: null, url: '' });
 async function loadShot(index) {
   const q = shotOf(index);
-  if (!view.live) return;
+  if (!view.live || view.state === 'closed') return;
   if (q.busy) { q.again = true; return; }
   q.busy = true;
   try {
@@ -455,8 +497,9 @@ async function loadShot(index) {
     if (res.ok && view.live) {
       const url = URL.createObjectURL(await res.blob());
       await showPicture(index, url);
-      if (q.url) URL.revokeObjectURL(q.url);
+      const old = q.url;
       q.url = url;
+      if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
       q.shown = Number(res.headers.get('X-Frame'));
       settle(index);
     }
@@ -474,27 +517,41 @@ function settle(index) {
 const minds = {};
 function renderMinds() {
   $('minds').replaceChildren();
+  $('crew').replaceChildren();
   for (const r of S.roles) {
     const box = el('article', 'mind');
     const head = el('header');
     const status = el('span');
-    head.append(el('h2', null, r.name), status);
-    const job = el('p', 'job', r.job);
+    head.append(el('h2', null, crewName(r.id)), status);
     const out = el('div', 'out');
-    box.append(head, job, out);
+    box.append(head, el('p', 'job', `${r.name}. ${r.job}`), out);
     $('minds').append(box);
-    minds[r.id] = { box, status, job, out, open: null, role: r };
+    const chip = el('button');
+    chip.type = 'button';
+    chip.title = 'Show or hide what every agent wrote';
+    const top = el('span');
+    top.append(el('b', null, crewName(r.id)), ' ' + r.name);
+    const line = el('span');
+    chip.append(top, line);
+    chip.onclick = () => { $('minds').hidden = !$('minds').hidden; };
+    $('crew').append(chip);
+    minds[r.id] = { box, status, out, chip, line, last: '', open: null, role: r };
     updateMind(r.id);
   }
-  regroup();
 }
 function updateMind(id) {
   const m = minds[id];
   const a = view.agents[id];
   if (!m || !a) return;
   m.box.className = 'mind ' + a.status;
+  m.chip.className = a.status;
   m.status.textContent = a.status;
-  m.job.textContent = m.role.job;
+  m.line.textContent = a.status === 'working' ? m.last.slice(-220) || 'starting' : a.status;
+}
+function speak(id, text) {
+  const m = minds[id];
+  m.last = text;
+  if ((view.agents[id] || {}).status === 'working') { const n = Math.max(40, Math.floor(m.chip.clientWidth / 7.6) - 4); m.line.textContent = text.length > n ? '…' + text.slice(-n) : text; }
 }
 function put(id, kind, text) {
   const m = minds[id];
@@ -509,6 +566,7 @@ function addDelta({ id, text }) {
   if (!m) return;
   if (!m.open) m.open = put(id, 'think', '');
   m.open.textContent += text;
+  speak(id, m.open.textContent);
 }
 function addLog(l) {
   if (l.role === 'system') { $('now').textContent = l.text; return; }
@@ -517,281 +575,262 @@ function addLog(l) {
   if (l.kind === 'think' && m.open) { m.open.textContent = l.text; m.open = null; return; }
   m.open = null;
   put(l.role, l.kind, l.text);
+  speak(l.role, l.text);
 }
 
-// ---------- the swarm inside ----------
-// Dots belong to agents. A working agent pulls most of them in; the core holds what is finished.
-const cv = $('swarm');
-const g = cv.getContext('2d');
-const N = innerWidth < 860 ? 1300 : 2800;
-const P = { x: new Float32Array(N), y: new Float32Array(N), vx: new Float32Array(N), vy: new Float32Array(N), a: new Float32Array(N), z: new Float32Array(N), r: new Float32Array(N), group: new Int8Array(N) };
-for (let i = 0; i < N; i++) { P.a[i] = Math.random() * 6.283; P.z[i] = Math.random() * 2 - 1; P.r[i] = Math.cbrt(Math.random()); }
-let W = 0, H = 0, DPR = 1, area = { x: 0, y: 0, w: 1, h: 1 }, nodes = [];
-function layoutSwarm() {
-  const stage = $('stage'), sp = $('space');
-  W = stage.offsetWidth;
-  H = stage.offsetHeight;
-  if (!W) return;
-  DPR = Math.min(2, devicePixelRatio || 1);
-  cv.width = Math.round(W * DPR);
-  cv.height = Math.round(H * DPR);
-  area = { x: sp.offsetLeft, y: sp.offsetTop, w: sp.offsetWidth, h: sp.offsetHeight };
-  const cx = area.x + area.w / 2, cy = area.y + area.h / 2;
-  nodes = S.roles.map((r, i) => {
-    const t = -Math.PI / 2 + (i / S.roles.length) * Math.PI * 2;
-    return { id: r.id, name: r.name, x: cx + Math.cos(t) * area.w * 0.37, y: cy + Math.sin(t) * area.h * 0.38, R: 14, goal: 14 };
-  });
-  nodes.push({ id: 'core', name: '', x: cx, y: cy, R: 30, goal: 30 });
+// ---------- the bees over the page ----------
+// Eight named bees, one per agent, and a cloud of workers. The agent reading a page flies from
+// one real link, heading or button to the next; nobody ever sits still.
+const fly = $('fly');
+const g = fly.getContext('2d');
+const F = { w: 0, h: 0, crew: {}, workers: [] };
+function layoutFly() {
+  F.w = $('screen').offsetWidth;
+  F.h = $('screen').offsetHeight;
+  const d = Math.min(2, devicePixelRatio || 1);
+  fly.width = Math.round(F.w * d);
+  fly.height = Math.round(F.h * d);
+  F.d = d;
 }
-function settleLayout() {
-  layoutSwarm();
-  if (nodes.length) for (let i = 0; i < N; i++) { const c = nodes[nodes.length - 1]; P.x[i] = c.x + Math.cos(P.a[i]) * 8; P.y[i] = c.y + Math.sin(P.a[i]) * 8; P.vx[i] = P.vy[i] = 0; }
-  regroup();
+function release() {
+  layoutFly();
+  const cx = F.w / 2, cy = F.h / 2;
+  S.roles.forEach((r, i) => { F.crew[r.id] = { x: cx, y: cy, vx: Math.cos(i) * 9, vy: Math.sin(i * 2) * 9, a: i * 0.785 + 0.3, s: 0.8 + (i % 3) * 0.2, until: 0, pick: 0 }; });
+  F.workers = Array.from({ length: innerWidth < 860 ? 18 : 38 }, () => ({ x: cx, y: cy, vx: (Math.random() - 0.5) * 20, vy: (Math.random() - 0.5) * 20, a: Math.random() * 6.283, s: 0.7 + Math.random() * 0.7, until: 0, pick: 0 }));
 }
-const WEIGHT = { working: 10, done: 1, waiting: 0.8, failed: 0.5, skipped: 0.25, idle: 0.6 };
-function regroup() {
-  if (!nodes.length) return;
-  const w = nodes.map((n) => (n.id === 'core' ? 5 : WEIGHT[(view.agents[n.id] || {}).status] || 0.5));
-  const total = w.reduce((a, b) => a + b, 0);
-  const unit = Math.min(area.w, area.h);
-  nodes.forEach((n, i) => { n.goal = unit * (0.03 + 0.16 * Math.sqrt(w[i] / total)); });
-  // move as few dots as possible, so only the changed clusters fly
-  const want = w.map((x) => Math.floor((x / total) * N));
-  const have = nodes.map(() => 0);
-  const loose = [];
-  for (let i = 0; i < N; i++) { const k = P.group[i]; if (k < want.length && have[k] < want[k]) have[k]++; else loose.push(i); }
-  let k = 0;
-  for (const i of loose) { while (k < want.length && have[k] >= want[k]) k++; if (k < want.length) { P.group[i] = k; have[k]++; } else P.group[i] = nodes.length - 1; }
+function spots() {
+  const s = view.slots[view.focus];
+  if (!s || !s.agentId || !s.boxes) return [];
+  const k = Math.max(F.w / 1.6, F.h); // matches object-fit: cover from the top left; pages are 1.6 to 1
+  const pw = k * 1.6, ph = k;
+  return s.boxes.map((b) => ({ x: b.x * pw, y: b.y * ph, w: b.w * pw, h: b.h * ph, label: b.label, kind: b.kind })).filter((b) => b.x + b.w < F.w && b.y + b.h < F.h - 6 && b.w < F.w * 0.9);
 }
-
-// Hooks: the elements each busy browser has on screen, in canvas coordinates.
-function hooks(stage) {
-  const out = [];
-  const z = stage.width / W || 1; // undo the scale while peeking
-  for (const s of view.slots) {
-    if (!s.agentId || !s.boxes || !s.boxes.length) continue;
-    const view = document.querySelector(`#pane${s.index} .view`);
-    const node = nodes.find((n) => n.id === s.agentId);
-    if (!view || !node) continue;
-    const r = view.getBoundingClientRect();
-    const k = Math.max(r.width / 1120, r.height / 700) / z; // matches object-fit: cover, top left
-    const ox = (r.left - stage.left) / z, oy = (r.top - stage.top) / z;
-    const boxes = s.boxes
-      .map((b) => ({ x: ox + b.x * 1120 * k, y: oy + b.y * 700 * k, w: b.w * 1120 * k, h: b.h * 700 * k, label: b.label, kind: b.kind }))
-      .filter((b) => b.x + b.w < ox + r.width / z && b.y + b.h < oy + r.height / z);
-    if (boxes.length) out.push({ node, boxes });
-  }
-  return out;
+const steer = (p, tx, ty, pull, drag) => {
+  p.vx = (p.vx + (tx - p.x) * pull) * drag;
+  p.vy = (p.vy + (ty - p.y) * pull) * drag;
+  p.x += p.vx;
+  p.y += p.vy;
+};
+function brackets(b, pad, len) {
+  const x0 = b.x - pad, y0 = b.y - pad, x1 = b.x + b.w + pad, y1 = b.y + b.h + pad;
+  g.beginPath();
+  g.moveTo(x0, y0 + len); g.lineTo(x0, y0); g.lineTo(x0 + len, y0);
+  g.moveTo(x1 - len, y0); g.lineTo(x1, y0); g.lineTo(x1, y0 + len);
+  g.moveTo(x1, y1 - len); g.lineTo(x1, y1); g.lineTo(x1 - len, y1);
+  g.moveTo(x0 + len, y1); g.lineTo(x0, y1); g.lineTo(x0, y1 - len);
+  for (const [c, w] of [['#000', 4], ['#fff', 1.6]]) { g.strokeStyle = c; g.lineWidth = w; g.stroke(); }
 }
-
-const bins = [[], [], []];
-function drawSwarm(now) {
+function drawFly(now) {
+  if (!F.w) return;
   const t = now / 1000;
-  g.setTransform(DPR, 0, 0, DPR, 0, 0);
-  g.clearRect(0, 0, W, H);
+  g.setTransform(F.d, 0, 0, F.d, 0, 0);
+  g.clearRect(0, 0, F.w, F.h);
+  const found = spots();
+  const reader = (view.slots[view.focus] || {}).agentId;
+  const lead = F.crew[reader];
+  let landed = null;
+  if (found.length && lead) {
+    if (t > lead.until || lead.pick >= found.length) { lead.pick = (Math.random() * found.length) | 0; lead.until = t + 1.1 + Math.random() * 0.9; }
+    landed = found[lead.pick];
+  }
+  if (landed) brackets(landed, 5, Math.min(12, landed.h / 2 + 3));
 
-  {
-    const stage = $('stage').getBoundingClientRect();
-    const core = nodes[nodes.length - 1];
-    g.lineWidth = 1;
-    g.strokeStyle = 'rgba(255,255,255,.16)';
-    g.beginPath();
-    for (const n of nodes) if (n !== core) { g.moveTo(core.x, core.y); g.lineTo(n.x, n.y); }
-    g.stroke();
-    g.font = '500 11px "Geist Mono", monospace';
-    g.textBaseline = 'middle';
-    g.textAlign = 'left';
-    for (const { node, boxes } of hooks(stage)) {
-      // brackets on everything seen
-      g.strokeStyle = 'rgba(255,255,255,.75)';
-      g.beginPath();
-      for (const b of boxes) {
-        const c = Math.min(5, b.h / 3);
-        g.moveTo(b.x - 2, b.y - 2 + c); g.lineTo(b.x - 2, b.y - 2); g.lineTo(b.x - 2 + c, b.y - 2);
-        g.moveTo(b.x + b.w + 2, b.y + b.h + 2 - c); g.lineTo(b.x + b.w + 2, b.y + b.h + 2); g.lineTo(b.x + b.w + 2 - c, b.y + b.h + 2);
-      }
-      g.stroke();
-      // hold a few, and let go of one for another every so often
-      const held = Math.min(7, boxes.length);
-      for (let i = 0; i < held; i++) {
-        const b = boxes[STILL ? i : (i + Math.floor(t / 1.4 + i * 0.37) * held) % boxes.length];
-        const side = node.x > b.x ? b.x + b.w + 2 : b.x - 2;
-        const by = b.y + b.h / 2;
-        const jx = side + (node.x - side) * 0.35;
-        const jy = by + (node.y - by) * 0.08;
-        const far = W < 860; // stacked layout: the lines would cross everything in between
-        g.strokeStyle = 'rgba(255,255,255,.5)';
-        if (!far) { g.beginPath(); g.moveTo(side, by); g.lineTo(jx, jy); g.lineTo(node.x, node.y); g.stroke(); }
-        g.fillStyle = '#fff';
-        if (i < 3 && b.label) {
-          const text = b.label.length > 18 ? b.label.slice(0, 17) + '…' : b.label;
-          const tw = g.measureText(text).width + 8;
-          g.fillRect(b.x - 2, b.y - 2, tw, 15);
-          g.fillStyle = '#000';
-          g.fillText(text, b.x + 2, b.y + 6);
-          g.fillStyle = '#fff';
-        }
-        // data being carried back
-        if (!STILL && !far) for (let j = 0; j < 5; j++) {
-          const q = (t * 0.55 + j / 5 + i * 0.13) % 1;
-          const [px, py] = q < 0.35 ? [side + (jx - side) * (q / 0.35), by + (jy - by) * (q / 0.35)] : [jx + (node.x - jx) * ((q - 0.35) / 0.65), jy + (node.y - jy) * ((q - 0.35) / 0.65)];
-          g.fillRect(px - 1.25, py - 1.25, 2.5, 2.5);
-        }
-      }
+  // workers spread over everything found, hop between finds, or trail whoever is working
+  const size = clamp(F.w / 85, 10, 18);
+  for (const w of F.workers) {
+    let tx, ty;
+    if (t > w.until) { w.pick = Math.random(); w.until = t + 1.4 + Math.random() * 3.6; }
+    if (found.length) {
+      const b = found[(w.pick * found.length) | 0];
+      tx = b.x + ((w.a * 7) % 1) * b.w + Math.sin(t * 3.1 * w.s + w.a * 5) * 13;
+      ty = b.y + (w.a > 3.14 ? b.h + 5 : -5) + Math.cos(t * 3.7 * w.s + w.a * 3) * 11;
+    } else {
+      const q = t * 0.5 * w.s + w.a * 4;
+      tx = F.w * (0.5 + 0.46 * Math.cos(q + w.pick * 2));
+      ty = F.h * (0.5 + 0.44 * Math.sin(q * 1.37 + w.a));
     }
+    if (STILL) { w.x = tx; w.y = ty; } else { steer(w, tx, ty, found.length ? 0.012 : 0.004, 0.9); w.vx += Math.cos(t * 13 * w.s + w.a * 9) * 0.35; w.vy += Math.sin(t * 15 * w.s + w.a * 6) * 0.35; }
+    drawBee(g, w.x, w.y, size * w.s, t * 26 + w.a * 9, true);
   }
 
-  // the dots
-  for (const b of bins) b.length = 0;
-  for (const n of nodes) n.R += (n.goal - n.R) * 0.05;
-  for (let i = 0; i < N; i++) {
-    let tx, ty, depth = 0.6, pull = 0.02;
-    {
-      const n = nodes[P.group[i]];
-      if (!n) continue;
-      const on = (view.agents[n.id] || {}).status === 'working';
-      const spin = t * (on ? 1.5 : 0.35) + P.a[i];
-      const ring = Math.sqrt(1 - P.z[i] * P.z[i]);
-      const rad = n.R * (0.72 + 0.28 * P.r[i]) * (on ? 1 + 0.16 * Math.sin(t * 5 + P.a[i] * 3 + P.z[i] * 6) : 1);
-      const tilt = 0.45;
-      const zx = Math.sin(spin) * ring;
-      tx = n.x + Math.cos(spin) * ring * rad;
-      ty = n.y + (P.z[i] * Math.cos(tilt) - zx * Math.sin(tilt)) * rad;
-      depth = (zx + 1) / 2;
-      pull = 0.035;
+  // the crew
+  const big = clamp(F.w / 27, 30, 58);
+  g.font = `600 ${F.w < 700 ? 11 : 13}px "Geist Mono", monospace`;
+  g.textBaseline = 'middle';
+  g.textAlign = 'left';
+  const order = [...S.roles].sort((a, b) => ((view.agents[a.id] || {}).status === 'working') - ((view.agents[b.id] || {}).status === 'working'));
+  for (const r of order) {
+    const p = F.crew[r.id];
+    if (!p) continue;
+    const on = (view.agents[r.id] || {}).status === 'working';
+    let tx, ty, pull = 0.006, drag = 0.9;
+    if (r.id === reader && landed) {
+      const right = landed.x + landed.w + big * 0.75 < F.w - 90;
+      tx = right ? landed.x + landed.w + big * 0.62 : landed.x - big * 0.62;
+      ty = landed.y + landed.h / 2;
+      pull = 0.03;
+      drag = 0.82;
+    } else {
+      const q = t * (on ? 0.62 : 0.26) * p.s + p.a * 3;
+      tx = F.w * (0.5 + 0.42 * Math.cos(q + p.a) * Math.cos(q * 0.31));
+      ty = F.h * (0.5 + 0.38 * Math.sin(q * 1.3 + p.a * 2));
     }
-    if (STILL) { P.x[i] = tx; P.y[i] = ty; } else {
-      P.vx[i] = (P.vx[i] + (tx - P.x[i]) * pull) * 0.8;
-      P.vy[i] = (P.vy[i] + (ty - P.y[i]) * pull) * 0.8;
-      P.x[i] += P.vx[i];
-      P.y[i] += P.vy[i];
-    }
-    bins[depth < 0.34 ? 0 : depth < 0.7 ? 1 : 2].push(i);
-  }
-  ['rgba(255,255,255,.3)', 'rgba(255,255,255,.65)', '#fff'].forEach((c, k) => {
-    const size = [1, 1.3, 1.8][k];
-    g.fillStyle = c;
-    for (const i of bins[k]) g.fillRect(P.x[i], P.y[i], size, size);
-  });
-
-  {
-    g.font = '500 12px "Geist Mono", monospace';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    for (const n of nodes) {
-      if (!n.name) continue;
-      const on = (view.agents[n.id] || {}).status === 'working';
-      const y = Math.min(area.y + area.h - 8, n.y + n.R * 1.2 + 14);
-      const w = g.measureText(n.name).width + 12;
-      g.fillStyle = on ? '#fff' : '#000';
-      g.fillRect(n.x - w / 2, y - 9, w, 18);
-      g.fillStyle = on ? '#000' : '#a8a8a8';
-      g.fillText(n.name, n.x, y);
-    }
+    ty += Math.sin(t * 3.2 + p.a * 5) * 7;
+    tx += Math.cos(t * 2.3 + p.a * 7) * 6;
+    if (STILL) { p.x = tx; p.y = ty; } else steer(p, tx, ty, pull, drag);
+    p.x = clamp(p.x, big / 2, F.w - big / 2);
+    p.y = clamp(p.y, big / 2, F.h - big / 2 - 14);
+    const z = on ? big : big * 0.72;
+    drawBee(g, p.x, p.y, z, t * (on ? 28 : 18) + p.a * 9, true);
+    const label = crewName(r.id);
+    const w = g.measureText(label).width + 12;
+    const lx = clamp(p.x - w / 2, 4, F.w - w - 4), ly = p.y + z * 0.62;
+    g.fillStyle = '#000';
+    g.fillRect(lx - 1.5, ly - 1.5, w + 3, 22);
+    g.fillStyle = on ? '#fff' : '#000';
+    g.fillRect(lx, ly, w, 19);
+    g.fillStyle = on ? '#000' : '#fff';
+    g.fillText(label, lx + 6, ly + 10);
   }
 }
-
-
 function frame(now) {
   requestAnimationFrame(frame);
   if (STILL && now % 500 > 40) return;
   tickCounters();
   drawMap(now);
-  if (view.state !== 'closed') drawSwarm(now);
+  if (view.state !== 'closed') drawFly(now);
+  if (!$('database').hidden) drawWires();
 }
 
-// ---------- dossier ----------
-async function showDossier(id) {
-  $('dossier').hidden = false;
-  const t = await fetch('/api/tasks/' + id).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  const meta = $('dMeta');
-  const body = $('dBody');
-  meta.replaceChildren();
-  body.replaceChildren();
-  document.querySelector('.close').href = '#run-' + id;
-  if (!t) { $('dTitle').textContent = 'That run was not found'; return; }
-  $('dTitle').textContent = `${name(t)}: ${about(t)}`;
-  const add = (text, href) => {
-    const li = el('li');
-    if (href) { const a = el('a', null, text); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; li.append(a); } else li.textContent = text;
-    meta.append(li);
-  };
-  add(STATUS[t.status]);
-  if (t.summoner) add('summoned by ' + t.summoner);
-  if (t.repo) add(`${t.repo}${t.repoLicence ? ` (${t.repoLicence})` : ''}`, 'https://github.com/' + t.repo);
-  if (t.fork) add('fork: ' + t.fork, 'https://github.com/' + t.fork);
-  if (/^https?:\/\//.test(t.target)) add('open target', t.target);
-  const doc = el('div', 'doc');
-  if (t.dossier) doc.innerHTML = md(t.dossier);
-  else doc.append(el('p', null, t.status === 'failed' ? 'This run failed: ' + (t.error || 'unknown error') : 'The swarm is still on this. The dossier appears here when the Scribe finishes.'));
-  body.append(doc);
-  const have = S.roles.filter((r) => t.findings[r.id] || (t.agents[r.id] && t.agents[r.id].note));
-  if (have.length) body.append(el('h2', 'found', 'What each agent found'));
-  for (const r of have) {
-    const d = el('details');
-    const sum = el('summary');
-    sum.append(el('span', null, r.name), el('span', null, t.agents[r.id] ? t.agents[r.id].status : ''));
-    const inner = el('div', 'doc');
-    inner.innerHTML = md(t.findings[r.id] || t.agents[r.id].note);
-    d.append(sum, inner);
-    body.append(d);
-  }
+// ---------- database ----------
+const D = { data: null, by: new Map(), near: new Map(), kind: 'all', hot: null };
+const KIND = { all: 'All', style: 'Style', interface: 'Interface', prompting: 'Prompting', mechanics: 'Mechanics', code: 'Code' };
+const laneOf = (id) => ({ f: 'finds', s: 'finds', a: 'articles', b: 'builds' })[id[0]];
+const hrefOf = (x) => (x.id[0] === 'a' ? '#article-' : x.id[0] === 'b' ? '#build-' : '#find-') + x.id.slice(2);
+const runOf = (id) => S.tasks.find((t) => t.id === id);
+const titleOf = (x) => { if (x.title) return x.title; const t = runOf(x.taskId); return t ? (x.id[0] === 'b' ? `A version of ${about(t)}` : `What we found on ${about(t)}`) : 'Untitled'; };
+async function loadDatabase() {
+  const d = await fetch('/api/database').then((r) => r.json()).catch(() => null);
+  if (!d) return false;
+  D.data = d;
+  D.by = new Map([...d.finds, ...d.articles, ...d.builds].map((x) => [x.id, x]));
+  D.near = new Map();
+  const add = (a, b, why) => { if (!D.near.has(a)) D.near.set(a, []); D.near.get(a).push({ id: b, why }); };
+  for (const l of d.links) { add(l.a, l.b, l.why); add(l.b, l.a, l.why); }
+  return true;
 }
-
-// ---------- what it has learned ----------
-const L = { data: null, kind: 'all' };
-const KIND = { all: 'Everything', style: 'Style', interface: 'Interface', prompting: 'Prompting', mechanics: 'Mechanics', code: 'Code' };
-async function showLearned() {
-  $('learned').hidden = false;
-  L.data = await fetch('/api/learned').then((r) => r.json()).catch(() => null);
-  renderLearned();
+async function showDatabase() {
+  $('database').hidden = false;
+  if (!(await loadDatabase())) { $('finds').replaceChildren(el('p', 'none', 'Could not load the database. Reload to try again.')); return; }
+  renderDatabase();
 }
-const source = (id) => {
-  const t = S.tasks.find((x) => x.id === id);
-  const box = el('p');
-  if (!t) return box;
-  const a = el('a', null, name(t));
-  a.href = '#run-' + t.id;
-  box.append('Learned from ', a);
-  return box;
-};
-function renderLearned() {
-  const body = $('lbody');
-  if (!L.data) { body.replaceChildren(el('p', 'empty', 'Could not load the lessons. Reload to try again.')); return; }
+function sheetBar(s) {
+  const sw = el('div', 'swatches');
+  s.background.forEach((c) => { const i = el('i'); i.style.background = c.v; i.style.flex = String(Math.max(0.05, c.share)); i.title = `${c.v}, ${Math.round(c.share * 100)}% of the area`; sw.append(i); });
+  return sw;
+}
+function card(x) {
+  const a = el('a', 'item');
+  a.href = hrefOf(x);
+  a.dataset.id = x.id;
+  a.append(el('h3', null, titleOf(x)));
+  if (x.sheet) a.append(sheetBar(x.sheet), el('p', null, x.sheet.fonts.map((f) => f.v).join(', ')));
+  else if (x.live) {
+    const box = el('div', 'shot');
+    const f = el('iframe');
+    f.setAttribute('sandbox', 'allow-scripts');
+    f.loading = 'lazy';
+    f.tabIndex = -1;
+    f.title = 'Preview of ' + titleOf(x);
+    f.src = '/builds/' + x.taskId;
+    box.append(f);
+    a.append(box);
+  } else if (x.text) a.append(el('p', null, x.text));
+  const t = runOf(x.taskId);
+  const n = (D.near.get(x.id) || []).length;
+  const meta = el('small');
+  meta.append(el('span', null, laneOf(x.id) === 'finds' ? KIND[x.kind] : x.id[0] === 'b' ? (x.live ? 'working page' : 'plan only') : t ? name(t) : ''), el('span', null, `${n} ${n === 1 ? 'link' : 'links'}`));
+  a.append(meta);
+  a.onpointerenter = () => focusItem(x.id);
+  a.onpointerleave = () => focusItem(null);
+  a.onfocus = () => focusItem(x.id);
+  a.onblur = () => focusItem(null);
+  return a;
+}
+function renderDatabase() {
+  const d = D.data;
+  if (!d) return;
   const q = $('find').value.trim().toLowerCase();
-  const styles = L.data.styles.map((s) => ({ kind: 'style', at: s.at, taskId: s.taskId, sheet: s, hay: JSON.stringify(s).toLowerCase() }));
-  const all = [...L.data.lessons.map((l) => ({ ...l, hay: `${l.title} ${l.content} ${l.tags}`.toLowerCase() })), ...styles].sort((a, b) => b.at - a.at);
+  const hit = (x) => !q || `${titleOf(x)} ${x.text} ${x.sheet ? JSON.stringify(x.sheet) : ''}`.toLowerCase().includes(q);
+  const fill = (lane, list, empty) => {
+    $(lane).replaceChildren(...(list.length ? list.slice(0, 160).map(card) : [el('p', 'none', q ? 'Nothing matches that search.' : empty)]));
+    const h = document.querySelector(`[data-lane=${lane}] h2`);
+    h.replaceChildren(h.firstChild.textContent, el('span', null, String(list.length)));
+  };
   $('kinds').replaceChildren(...Object.entries(KIND).map(([k, label]) => {
-    const b = el('button', null, `${label} ${k === 'all' ? all.length : all.filter((x) => x.kind === k).length}`);
+    const b = el('button', null, `${label} ${k === 'all' ? d.finds.length : d.finds.filter((x) => x.kind === k).length}`);
     b.type = 'button';
-    b.setAttribute('aria-pressed', String(L.kind === k));
-    b.onclick = () => { L.kind = k; renderLearned(); };
+    b.setAttribute('aria-pressed', String(D.kind === k));
+    b.onclick = () => { D.kind = k; renderDatabase(); };
     return b;
   }));
-  const list = all.filter((x) => (L.kind === 'all' || x.kind === L.kind) && (!q || x.hay.includes(q)));
-  if (!list.length) { body.replaceChildren(el('p', 'empty', q ? 'Nothing matches that search.' : 'Nothing here yet. Each finished swarm adds to it.')); return; }
-  body.replaceChildren(...list.slice(0, 250).map((x) => {
-    const row = el('article', 'lesson');
-    const mid = el('div');
-    if (x.sheet) {
-      const s = x.sheet;
-      mid.append(el('h2', null, `How ${s.host} looks`));
-      const sw = el('div', 'swatches');
-      s.background.forEach((c) => { const i = el('i'); i.style.background = c.v; i.style.flex = String(Math.max(0.04, c.share)); i.title = `${c.v}, ${Math.round(c.share * 100)}% of the area`; sw.append(i); });
-      const dl = el('dl', 'spec');
-      const add = (k, v) => v && dl.append(el('dt', null, k), el('dd', null, v));
-      add('Surfaces', s.background.map((c) => c.v).join('  '));
-      add('Text', s.text.map((c) => c.v).join('  '));
-      add('Typefaces', s.fonts.map((f) => f.v).join(', '));
-      add('Sizes', s.sizes.map((f) => f.v).join(', '));
-      add('Corners', s.radii.length ? s.radii.map((f) => f.v).join(', ') : 'square');
-      mid.append(sw, dl);
-    } else mid.append(el('h2', null, x.title), el('p', 'text', x.content));
-    row.append(el('p', null, x.sheet ? 'Style, measured' : KIND[x.kind] + (x.role ? ` for the ${x.role}` : '')), mid, source(x.taskId));
-    return row;
-  }));
+  fill('finds', d.finds.filter((x) => (D.kind === 'all' || x.kind === D.kind) && hit(x)), 'No finds yet. Each swarm adds some when it lands.');
+  fill('articles', d.articles.filter(hit), 'No articles yet. Every finished swarm writes one.');
+  fill('builds', d.builds.filter(hit), 'No build outs yet. The next swarm makes one.');
+  sizePreviews();
 }
-$('find').addEventListener('input', renderLearned);
+function sizePreviews() { document.querySelectorAll('.shot').forEach((b) => { b.firstChild.style.transform = `scale(${b.clientWidth / 1280})`; }); }
+function focusItem(id) {
+  D.hot = id;
+  $('flow').classList.toggle('focus', !!id);
+  const near = new Set((D.near.get(id) || []).map((n) => n.id));
+  document.querySelectorAll('.item').forEach((n) => { n.classList.toggle('at', n.dataset.id === id); n.classList.toggle('near', near.has(n.dataset.id)); });
+}
+// Wires run between the cards that are on screen: solid for where something came from or went,
+// dotted along the edge of a column for finds that resemble each other.
+const wc = $('wires').getContext('2d');
+function drawWires() {
+  const flow = $('flow');
+  const W = flow.clientWidth, H = flow.clientHeight, d = Math.min(2, devicePixelRatio || 1);
+  if (wc.canvas.width !== Math.round(W * d) || wc.canvas.height !== Math.round(H * d)) { wc.canvas.width = Math.round(W * d); wc.canvas.height = Math.round(H * d); }
+  wc.setTransform(d, 0, 0, d, 0, 0);
+  wc.clearRect(0, 0, W, H);
+  if (!D.data || innerWidth <= 860) return;
+  const o = flow.getBoundingClientRect();
+  const at = new Map();
+  for (const lane of ['finds', 'articles', 'builds']) {
+    const r = $(lane).getBoundingClientRect();
+    for (const n of $(lane).children) {
+      if (!n.dataset.id) continue;
+      const b = n.getBoundingClientRect();
+      const top = Math.max(b.top, r.top), bottom = Math.min(b.bottom, r.bottom);
+      if (bottom - top > 14) at.set(n.dataset.id, { l: b.left - o.left, r: b.right - o.left, y: (top + bottom) / 2 - o.top });
+    }
+  }
+  const beat = (performance.now() / 1000) % 1;
+  for (const pass of [0, 1]) for (const l of D.data.links) {
+    const lit = D.hot && (l.a === D.hot || l.b === D.hot);
+    if (!!lit !== !!pass) continue;
+    const a = at.get(l.a), b = at.get(l.b);
+    if (!a || !b) continue;
+    wc.strokeStyle = lit ? '#fff' : D.hot ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.3)';
+    wc.lineWidth = lit ? 2 : 1;
+    wc.setLineDash(l.why === 'similar' ? [2, 5] : []);
+    let c;
+    if (laneOf(l.a) === laneOf(l.b)) {
+      const bow = Math.min(34, 12 + Math.abs(a.y - b.y) * 0.08);
+      c = [a.l, a.y, a.l - bow, a.y, b.l - bow, b.y, b.l, b.y];
+    } else {
+      const [p, q] = a.l < b.l ? [a, b] : [b, a];
+      const mid = (q.l - p.r) * 0.5;
+      c = [p.r, p.y, p.r + mid, p.y, q.l - mid, q.y, q.l, q.y];
+    }
+    wc.beginPath(); wc.moveTo(c[0], c[1]); wc.bezierCurveTo(c[2], c[3], c[4], c[5], c[6], c[7]); wc.stroke();
+    wc.setLineDash([]);
+    if (lit && !STILL) { const u = 1 - beat; const f = (i) => u * u * u * c[i] + 3 * u * u * beat * c[i + 2] + 3 * u * beat * beat * c[i + 4] + beat ** 3 * c[i + 6]; drawBee(wc, f(0), f(1), 17, performance.now() / 40, true); }
+  }
+}
+$('find').addEventListener('input', renderDatabase);
 $('download').addEventListener('click', async () => {
   const res = await fetch('/api/dataset', { headers: { 'x-admin-key': $('key').value } }).catch(() => null);
   if (!res || !res.ok) { $('download').textContent = 'Enter your summon key on the home page first'; return; }
@@ -799,23 +838,110 @@ $('download').addEventListener('click', async () => {
   a.href = URL.createObjectURL(await res.blob());
   a.download = 'swarm-dataset.jsonl';
   a.click();
-  $('download').textContent = 'Download the dataset';
+  $('download').textContent = 'Download';
 });
 
+// ---------- the reader: one find, article or build out, with everything wired to it ----------
+async function openReader(kind, id) {
+  $('dossier').hidden = false;
+  const meta = $('dMeta');
+  const body = $('dBody');
+  meta.replaceChildren();
+  body.replaceChildren();
+  body.scrollTop = 0;
+  $('dTitle').textContent = 'Opening';
+  await loadDatabase();
+  const key = kind === 'article' ? 'a-' + id : kind === 'build' ? 'b-' + id : D.by.has('f-' + id) ? 'f-' + id : 's-' + id;
+  const x = D.by.get(key);
+  const run = x && x.taskId ? runOf(x.taskId) : null;
+  const add = (text, href, out) => { const li = el('li'); if (href) { const a = el('a', null, text); a.href = href; if (out) { a.target = '_blank'; a.rel = 'noopener noreferrer'; } li.append(a); } else li.textContent = text; meta.append(li); };
+  if (!x) { $('dTitle').textContent = 'That is not in the database'; return; }
+  $('dTitle').textContent = titleOf(x);
+  const doc = el('div', 'doc');
+  if (kind === 'find') {
+    add(KIND[x.kind] + (x.sheet ? ', measured from the page' : ''));
+    if (x.sheet) {
+      const s = x.sheet;
+      const dl = el('dl', 'spec');
+      const row = (k, v) => v && dl.append(el('dt', null, k), el('dd', null, v));
+      row('Surfaces', s.background.map((c) => `${c.v} ${Math.round(c.share * 100)}%`).join(', '));
+      row('Text', s.text.map((c) => c.v).join(', '));
+      row('Typefaces', s.fonts.map((f) => f.v).join(', '));
+      row('Sizes', s.sizes.map((f) => f.v).join(', '));
+      row('Corners', s.radii.length ? s.radii.map((f) => f.v).join(', ') : 'square');
+      doc.append(sheetBar(s), dl);
+    } else doc.innerHTML = md(x.text);
+  }
+  if (run) add(name(run), '#run-' + run.id);
+  if (kind !== 'find') {
+    const t = await fetch('/api/tasks/' + id).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!t) { doc.append(el('p', null, 'Could not load this one. Reload to try again.')); body.append(doc); return; }
+    if (t.repo) add(`${t.repo}${t.repoLicence ? ` (${t.repoLicence})` : ''}`, 'https://github.com/' + t.repo, true);
+    if (t.fork) add('fork: ' + t.fork, 'https://github.com/' + t.fork, true);
+    if (kind === 'build') {
+      if (x.live) {
+        add('open full page', '/builds/' + id, true);
+        const f = el('iframe', 'live');
+        f.setAttribute('sandbox', 'allow-scripts');
+        f.title = titleOf(x);
+        f.src = '/builds/' + id;
+        body.append(f);
+      }
+      doc.innerHTML = md((t.findings.builder || 'No plan was kept.').replace(/^#\s+.*\n/, ''));
+    } else {
+      if (/^https?:\/\//.test(t.target)) add('open the original', t.target, true);
+      doc.innerHTML = md((t.dossier || '').replace(/^#\s+.*\n/, ''));
+    }
+    body.append(doc);
+    const have = kind === 'article' ? S.roles.filter((r) => t.findings[r.id]) : [];
+    if (have.length) body.append(el('h2', 'found', 'What each agent wrote'));
+    for (const r of have) {
+      const d = el('details');
+      const sum = el('summary');
+      sum.append(el('span', null, `${crewName(r.id)} ${r.name}`), el('span', null, (t.agents[r.id] || {}).status || ''));
+      const inner = el('div', 'doc');
+      inner.innerHTML = md(t.findings[r.id]);
+      d.append(sum, inner);
+      body.append(d);
+    }
+  } else body.append(doc);
+  const wired = el('div', 'wired');
+  const seen = new Set();
+  const list = (D.near.get(key) || []).filter((n) => !seen.has(n.id) && seen.add(n.id));
+  const mine = laneOf(key);
+  for (const [lane, label] of [['finds', 'finds'], ['articles', 'articles'], ['builds', 'build outs']]) {
+    const some = list.filter((n) => laneOf(n.id) === lane);
+    if (!some.length) continue;
+    wired.append(el('h2', null, lane === mine ? `Similar ${label}` : label[0].toUpperCase() + label.slice(1) + ' linked to this'));
+    for (const n of some) {
+      const y = D.by.get(n.id);
+      const a = el('a');
+      a.href = hrefOf(y);
+      a.append(el('span', null, titleOf(y)), el('span', null, y.kind ? KIND[y.kind] : n.why));
+      wired.append(a);
+    }
+  }
+  if (wired.children.length) body.append(wired);
+}
+
 // ---------- where we are ----------
+let base = ''; // the page the reader closes back to
 function route() {
-  const [, page, id] = location.hash.match(/^#(run|dossier|learned)(?:-([a-f0-9]+))?$/) || [];
-  $('dossier').hidden = page !== 'dossier';
-  $('learned').hidden = page !== 'learned';
-  if (page === 'run' || page === 'dossier') dive(id, 'open');
-  else surface();
-  if (page === 'dossier') showDossier(id);
-  if (page === 'learned') showLearned();
+  const [, page, id] = location.hash.match(/^#(run|article|build|find|database)(?:-([a-f0-9]+))?$/) || [];
+  const reading = page === 'article' || page === 'build' || page === 'find';
+  if (!reading) base = page === 'run' || page === 'database' ? location.hash : '';
+  else if (!base) base = '#database';
+  $('close').href = base || '#';
+  $('dossier').hidden = !reading;
+  const under = reading ? base : location.hash;
+  if (under === '#database') { if ($('database').hidden || !reading) showDatabase(); } else $('database').hidden = true;
+  if (under.startsWith('#run-')) dive(under.slice(5), 'open'); else surface();
+  if (reading) openReader(page, id);
 }
 addEventListener('hashchange', route);
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (location.hash.startsWith('#dossier')) location.hash = '#run-' + view.id;
+  if (!$('dossier').hidden) location.hash = base;
   else if (location.hash) location.hash = '';
   else surface();
 });
@@ -846,14 +972,14 @@ $('summon').addEventListener('submit', async (e) => {
 const ON = {
   log(l) { S.log.push(l); if (S.log.length > 300) S.log.shift(); if (view.live && l.taskId === view.id) addLog(l); },
   delta(d) { if (view.live) addDelta(d); },
-  agent(a) { S.agents[a.id] = a; if (view.live && a.taskId === view.id) { view.agents[a.id] = a; updateMind(a.id); regroup(); } },
+  agent(a) { S.agents[a.id] = a; if (view.live && a.taskId === view.id) { view.agents[a.id] = a; updateMind(a.id); } },
   task(t) {
     const i = S.tasks.findIndex((x) => x.id === t.id);
     if (i >= 0) S.tasks[i] = t; else S.tasks.push(t);
     renderTasks();
     if (view.id !== t.id || view.state === 'closed') return;
     if (t.status === 'running' && !view.live) loadView(t); // it has just started
-    else if (t.status !== 'running') view.live = false;
+    else if (t.status !== 'running') { view.live = false; view.slots = view.slots.map((s) => ({ ...s, agentId: null, boxes: [] })); renderTabs(); }
     heading(t);
   },
   browser(s) {
@@ -862,7 +988,7 @@ const ON = {
     const mine = { ...s, boxes: [] };
     view.slots[s.index] = mine;
     if (s.boxes.length) { shotOf(s.index).waiting = { n: s.n, boxes: s.boxes }; settle(s.index); }
-    updatePane(mine);
+    follow(mine);
   },
   shot(x) { if (view.live && view.state !== 'closed') loadShot(x.index); },
   brain(b) { S.brainCount = b.count; },
@@ -880,7 +1006,8 @@ async function load() {
   makeSeats(BEES);
   layoutMap();
   new ResizeObserver(layoutMap).observe(map);
-  new ResizeObserver(() => { layoutSwarm(); regroup(); }).observe($('stage'));
+  new ResizeObserver(layoutFly).observe($('screen'));
+  new ResizeObserver(sizePreviews).observe($('flow'));
   requestAnimationFrame(frame);
 }
 function connect() {

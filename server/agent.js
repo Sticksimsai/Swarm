@@ -63,12 +63,14 @@ async function mockCreate({ system, tools, messages }, onDelta) {
   if (turn < 3 && has('browser_open') && pages.length) {
     return use('browser_open', { url: pages[(start + turn) % pages.length] }, `Scripted step ${turn + 1}. Opening the next page to read its headings, links and controls before deciding where to go.`);
   }
+  if (role === 'Builder' && turn === 0) return use('brain_search', { query: 'test pattern' }, 'Scripted step. Looking for earlier finds to build on.');
+  if (role === 'Builder' && turn === 1) return use('publish_build', { title: 'Scripted build', html: '<!doctype html><html><head><title>Scripted build</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4c20d;font:600 28px system-ui}button{font:inherit;padding:16px 28px}</style></head><body><main><h1>Scripted build</h1><button onclick="this.textContent=++n+\' bees\'">0 bees</button><script>let n=0</script></main></body></html>' }, 'Scripted step. Building the first working version as one page.');
   if (role === 'Learner' && turn < 4) return use('brain_save', { kind: ['style', 'interface', 'prompting', 'mechanics'][turn], title: `Scripted ${['style', 'interface', 'prompting', 'mechanics'][turn]} lesson`, content: 'A scripted note from the test model, standing in for a real lesson.' }, 'Scripted step. Turning this run into a lesson.');
   if (has('brain_save') && turn < 4) return use('brain_save', { kind: 'code', title: `${role} test pattern`, content: 'Scripted test note.', tags: ['test'] }, 'Scripted step. Saving a reusable pattern to the brain so a later run can start from it.');
-  return use('finish', { report: '## Scripted test report\n\n- This run used the **test model**, not a real one.\n- The browser activity on the wall was real.' }, 'Scripted step. Enough gathered here, so writing up the findings and handing them to the rest of the swarm.');
+  return use('finish', { report: '# Scripted headline about fee splits\n\n## Scripted test report\n\n- This run used the **test model**, not a real one.\n- The browser activity on the wall was real.' }, 'Scripted step. Enough gathered here, so writing up the findings and handing them to the rest of the swarm.');
 }
 
-export async function runAgent({ model = MODEL, system, prompt, tools, handlers, onLog, onDelta = () => {}, onUsage = () => {}, useWebSearch = false }) {
+export async function runAgent({ model = MODEL, system, prompt, tools, handlers, maxTokens = 4096, onLog, onDelta = () => {}, onUsage = () => {}, useWebSearch = false }) {
   if (!live && !mock) throw new Error('No model key: set ANTHROPIC_API_KEY');
   const messages = [{ role: 'user', content: prompt }];
   const defs = [...tools, FINISH_TOOL];
@@ -83,7 +85,7 @@ export async function runAgent({ model = MODEL, system, prompt, tools, handlers,
     }
     const request = {
       model,
-      max_tokens: 4096,
+      max_tokens: maxTokens,
       system,
       messages,
       tools: useWebSearch && webSearchType && !lastStep ? [...defs, { type: webSearchType, name: 'web_search', max_uses: 4 }] : defs,

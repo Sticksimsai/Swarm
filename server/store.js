@@ -161,6 +161,89 @@ export function brainSave({ taskId = null, title, content, tags = [], kind = 'in
   return entry;
 }
 
+// ---- the database: finds, the articles they came from and the build outs they fed, all linked ----
+const STOP = new Set('the and for with that this from have has are was were not you your its their they them will can use used using into when which what where then than over only each more most one two also but any all out per how who does did been being via should would could must may might make makes made page pages site project swarm agent agents'.split(' '));
+const words = (s) => (String(s).toLowerCase().match(/[a-z][a-z0-9]{2,}/g) || []).filter((w) => !STOP.has(w)).map((w) => w.replace(/(ing|ies|es|ed|s)$/, (m) => (w.length - m.length > 3 ? '' : m)));
+
+// Similar items share uncommon words (TF-IDF, cosine). Returns pairs, each item's closest few.
+export function similar(docs, perItem = 3, floor = 0.14) {
+  const df = new Map();
+  const bags = docs.map((d) => {
+    const m = new Map();
+    for (const w of words(d.title + ' ' + d.title + ' ' + d.text)) m.set(w, (m.get(w) || 0) + 1);
+    for (const w of m.keys()) df.set(w, (df.get(w) || 0) + 1);
+    return m;
+  });
+  const index = new Map();
+  bags.forEach((m, i) => {
+    let len = 0;
+    for (const [w, n] of m) { const v = (1 + Math.log(n)) * Math.log(1 + docs.length / df.get(w)); m.set(w, v); len += v * v; }
+    len = Math.sqrt(len) || 1;
+    for (const [w, v] of m) {
+      m.set(w, v / len);
+      if (df.get(w) > 1 && df.get(w) < Math.max(8, docs.length * 0.4)) { if (!index.has(w)) index.set(w, []); index.get(w).push([i, v / len]); }
+    }
+  });
+  const pairs = new Map();
+  bags.forEach((m, i) => {
+    const score = new Map();
+    for (const [w, v] of m) for (const [j, u] of index.get(w) || []) if (j !== i) score.set(j, (score.get(j) || 0) + v * u);
+    const best = [...score].filter((e) => e[1] >= floor).sort((a, b) => b[1] - a[1]).slice(0, perItem);
+    for (const [j, v] of best) pairs.set([Math.min(i, j), Math.max(i, j)].join(), { a: docs[i].id, b: docs[j].id, score: Math.round(v * 100) / 100 });
+  });
+  return [...pairs.values()];
+}
+
+const plain = (md) => String(md || '').replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*`_>|]/g, '');
+export function headline(md) {
+  const m = /^#\s+(.{4,140})$/m.exec(plain(md));
+  return m ? m[1].trim() : null;
+}
+export function excerpt(md, max = 260) {
+  const body = plain(md).split('\n').filter((l) => l.trim() && !/^\s*#/.test(l)).map((l) => l.replace(/^\s*(?:[-*]|\d+\.)\s+/, '')).join(' ').replace(/\s+/g, ' ').trim();
+  return body.length > max ? body.slice(0, max).replace(/\s\S*$/, '') + '…' : body;
+}
+// What the database shows of a finished run, kept in the index so nothing has to be reread.
+export function describe(t, findings, dossier) {
+  t.article = dossier ? { title: headline(dossier), text: excerpt(dossier) } : null;
+  t.plan = findings && findings.builder && !/^Failed:/.test(findings.builder) ? { title: headline(findings.builder), text: excerpt(findings.builder) } : null;
+}
+for (const t of db.tasks) {
+  if (t.article !== undefined || t.status === 'queued') continue;
+  const run = loadRun(t.id);
+  describe(t, run.findings, run.dossier);
+}
+
+let cache = { key: '', value: null };
+export function database() {
+  const lessons = db.brain.filter((b) => b.kind !== 'dossier').slice(-500);
+  const styles = db.styles.slice(-200);
+  const runs = db.tasks.filter((t) => t.article || t.plan || t.build).slice(-300);
+  const key = [lessons.length, (lessons.at(-1) || {}).id, styles.length, (styles.at(-1) || {}).at, runs.length, (runs.at(-1) || {}).id, runs.filter((t) => t.article).length].join();
+  if (cache.key === key) return cache.value;
+  const finds = [
+    ...lessons.map((b) => ({ id: 'f-' + b.id, kind: b.kind, title: b.title, text: b.content, taskId: b.taskId, at: b.at })),
+    ...styles.map((s) => ({ id: 's-' + crypto.createHash('sha256').update(s.host).digest('hex').slice(0, 8), kind: 'style', title: `How ${s.host} looks`, text: '', taskId: s.taskId, at: s.at, sheet: s })),
+  ].sort((a, b) => b.at - a.at);
+  const articles = runs.filter((t) => t.article).map((t) => ({ id: 'a-' + t.id, taskId: t.id, title: t.article.title, text: t.article.text, at: t.finishedAt })).reverse();
+  const builds = runs.filter((t) => t.plan || t.build).map((t) => ({ id: 'b-' + t.id, taskId: t.id, title: (t.build && t.build.title) || (t.plan && t.plan.title), text: t.plan ? t.plan.text : '', live: !!t.build, fork: t.fork || null, at: t.finishedAt })).reverse();
+  const links = [];
+  const known = new Set([...finds, ...articles, ...builds].map((x) => x.id));
+  const link = (a, b, why) => known.has(a) && known.has(b) && links.push({ a, b, why });
+  for (const f of finds) link(f.id, 'a-' + f.taskId, 'from');
+  for (const t of runs) {
+    link('a-' + t.id, 'b-' + t.id, 'led to');
+    for (const id of t.used || []) link('f-' + id, 'b-' + t.id, 'used in');
+  }
+  // styles match on their measured values; written finds and articles on their words
+  const sheets = finds.filter((f) => f.sheet).map((f) => ({ id: f.id, title: '', text: [...f.sheet.fonts.map((x) => 'font' + x.v.replace(/[^a-z]/gi, '')), ...f.sheet.background.map((x) => 'c' + x.v.slice(1))].join(' ') }));
+  for (const p of similar(sheets, 3, 0.2)) link(p.a, p.b, 'similar');
+  for (const p of similar(finds.filter((f) => !f.sheet), 3)) link(p.a, p.b, 'similar');
+  for (const p of similar(articles.map((a) => ({ ...a, title: a.title || '' })), 3)) link(p.a, p.b, 'similar');
+  cache = { key, value: { finds, articles, builds, links } };
+  return cache.value;
+}
+
 export const lessonCount = () => db.brain.filter((b) => b.kind !== 'dossier').length;
 
 export function brainSearch(query, limit = 5) {
@@ -202,6 +285,7 @@ export function taskSummary(t) {
     repo: t.repo || null,
     fork: t.fork || null,
     error: t.error || null,
+    build: t.build ? t.build.title : null,
     agents: Object.fromEntries(Object.entries(t.agents || {}).map(([id, a]) => [id, { status: a.status, note: a.note }])),
   };
 }

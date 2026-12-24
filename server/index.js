@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { db, bus, recentLog, taskSummary, loadRun, runDir, lessonCount, publicStats, KINDS } from './store.js';
+import { db, bus, recentLog, taskSummary, loadRun, runDir, lessonCount, publicStats, database, KINDS } from './store.js';
 import { slots, startBrowsers, stopBrowsers, browserError } from './browsers.js';
 import * as browsers from './browsers.js';
 import { MODEL, live, mock } from './agent.js';
@@ -24,7 +24,8 @@ app.use(express.json({ limit: '20kb' }));
 const PUBLIC = path.join(here, '..', 'public');
 const stamp = (file) => `${file}?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, file))).digest('hex').slice(0, 10)}`;
 const page = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replace('href="/style.css"', 'href="style.css"').replace('href="style.css"', `href="${stamp('style.css')}"`).replace('src="app.js"', `src="${stamp('app.js')}"`);
-app.get(['/', '/index.html'], (_req, res) => res.set('Cache-Control', 'no-cache').type('html').send(page));
+const SITE = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
+app.get(['/', '/index.html'], (_req, res) => res.set('Cache-Control', 'no-cache').type('html').send(page.replaceAll('content="/og.png"', `content="${SITE}/og.png"`)));
 
 app.use(express.static(PUBLIC, { maxAge: 0, setHeaders: (res, file) => { if (file.endsWith('.woff2')) res.set('Cache-Control', 'public, max-age=31536000'); } }));
 
@@ -76,12 +77,18 @@ app.get('/runs/:id/:shot.jpg', (req, res) => {
 
 const lesson = (b) => ({ id: b.id, kind: b.kind, role: b.role || null, title: b.title, content: b.content, tags: b.tags, taskId: b.taskId, at: b.at });
 
-app.get('/api/learned', (_req, res) => {
-  res.json({
-    kinds: KINDS,
-    lessons: db.brain.filter((b) => b.kind !== 'dossier').slice(-600).reverse().map(lesson),
-    styles: db.styles.slice(-300).reverse(),
+app.get('/api/database', (_req, res) => res.json({ kinds: KINDS, ...database() }));
+
+// Build outs are pages a model wrote, so each is served sealed: its own origin, no network.
+app.get('/builds/:id', (req, res) => {
+  if (!/^[a-f0-9]+$/.test(req.params.id)) return res.status(404).end();
+  res.set({
+    'Content-Security-Policy': "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'",
+    'X-Robots-Tag': 'noindex',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-cache',
   });
+  res.type('html').sendFile('build.html', { root: path.resolve(runDir(req.params.id)) }, (e) => e && !res.headersSent && res.status(404).type('text').send('No build here'));
 });
 
 // The whole database, one JSON record per line.

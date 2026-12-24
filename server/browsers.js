@@ -8,7 +8,7 @@ import { startMemoryGuard, killBrowser } from './memory.js';
 const COUNT = Math.max(1, Math.min(6, Number(process.env.BROWSERS || 3)));
 // LITE=1 trades some fidelity for memory, so one browser fits a 512 MB server.
 const LITE = process.env.LITE === '1';
-const VIEW = { width: 1120, height: 700 };
+const VIEW = { width: 1440, height: 900 };
 
 class Slot {
   constructor(index) {
@@ -68,7 +68,7 @@ class Slot {
       cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
       this.push(Buffer.from(data, 'base64'));
     });
-    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 55, maxWidth: VIEW.width, maxHeight: VIEW.height, everyNthFrame: LITE ? 4 : 2 });
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 62, maxWidth: VIEW.width, maxHeight: VIEW.height, everyNthFrame: LITE ? 4 : 2 });
     await this.snap();
   }
 
@@ -84,7 +84,7 @@ class Slot {
 
   async snap() {
     try {
-      const buf = await this.page.screenshot({ type: 'jpeg', quality: 55 });
+      const buf = await this.page.screenshot({ type: 'jpeg', quality: 62 });
       this.lastFrameAt = 0;
       this.push(buf);
     } catch {
@@ -313,5 +313,7 @@ export async function startBrowsers() {
 
 export async function stopBrowsers() {
   stopping = true;
-  if (browser) await browser.close().catch(() => {});
+  if (!browser) return;
+  await Promise.race([browser.close().catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+  killBrowser(); // whatever is left
 }

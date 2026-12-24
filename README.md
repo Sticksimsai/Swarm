@@ -12,7 +12,7 @@ real repo, reads the code, forks it and designs its own version, live on a dark 
 | Mapper | Tears the product down from the outside | yes |
 | Reader | Reads the code: built vs promised, licence, red flags | yes |
 | Forker | Forks the repo (open licences only, plain code, no model) | no |
-| Builder | Designs the swarm's own version; writes SWARM.md into the fork | no |
+| Builder | Builds the swarm's own version as a working page, plus a plan | no |
 | Scribe | Writes the dossier | no |
 | Learner | Turns the run into lessons for later swarms | no |
 
@@ -25,10 +25,15 @@ and adds what it learned, so later runs start with more.
 - **The map**: the name, made of bees. Lit dots are real runs, named Swarm v1, v2 and so on in the
   order they were summoned. Hover one to look inside, click to step in; the front page never says
   what a swarm was about. Token use and model names are kept in the data file and never sent to the site.
-- **Inside a swarm**: live if it is running, otherwise played back from its recording. The hooks sit
-  on real links, headings and buttons found in the page.
-- **What it has learned** (`#learned`): styles measured from pages (colours by area, typefaces,
-  sizes, corners) and lessons on interface, prompting, mechanics and code.
+- **Inside a swarm**: the browser fills the page in its own colours, live or played back. The agents
+  are bees, v1_swarm to v8_swarm; the one reading flies between the real links, headings and buttons.
+- **Database** (`#database`): finds, articles and build outs, wired together. A find links to the
+  article it came from, to build outs that used it, and to similar finds (matched on shared uncommon
+  words, or on measured colours and typefaces for styles).
+- **Build outs**: single pages the Builder writes, served at `/builds/<run>` in a sealed sandbox with
+  no network access.
+
+The bee is `public/bee.svg`, traced from the original artwork; `icon.png` and `og.png` are made from it.
 
 ## How it learns
 

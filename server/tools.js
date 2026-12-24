@@ -1,5 +1,7 @@
 // Tool definitions and handlers, assembled per role so each subagent only holds what its job needs.
-import { brainSave, brainSearch, KINDS } from './store.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { brainSave, brainSearch, runDir, KINDS } from './store.js';
 import * as github from './github.js';
 import { xSearch, xSearchEnabled } from './x.js';
 
@@ -50,6 +52,11 @@ const DEFS = {
       required: ['path', 'content'],
     },
   },
+  publish_build: {
+    name: 'publish_build',
+    description: 'Publish a working single-page prototype of the swarm\'s own version. Everything (HTML, CSS, JavaScript) must be in the one document. It runs in a sealed sandbox: no network, no outside files, no storage, no forms that submit. Calling again replaces it.',
+    input_schema: { type: 'object', properties: { title: str('Name of the build'), html: str('The complete HTML document, from <!doctype html> to </html>, under 60 KB') }, required: ['title', 'html'] },
+  },
   brain_search: {
     name: 'brain_search',
     description: "Search the swarm's shared brain: patterns and findings from every earlier run.",
@@ -85,8 +92,18 @@ export function buildTools({ names, slot, task }) {
       if (!task.fork) throw new Error('There is no fork for this task');
       return github.writeFile(task.fork, path, String(content), message);
     },
+    publish_build: async ({ title, html }) => {
+      const doc = String(html || '');
+      if (!/<\/html>\s*$/i.test(doc)) throw new Error('The document is cut short: it must end with </html>. Make it smaller and publish again.');
+      if (Buffer.byteLength(doc) > 120_000) throw new Error('Too large. Keep it under 60 KB.');
+      fs.mkdirSync(runDir(task.id), { recursive: true });
+      fs.writeFileSync(path.join(runDir(task.id), 'build.html'), doc);
+      task.build = { title: String(title || 'Untitled build').slice(0, 100) };
+      return 'Published.';
+    },
     brain_search: async ({ query }) => {
       const hits = brainSearch(query);
+      if (task.agents.builder && task.agents.builder.status === 'working') task.used = [...new Set([...(task.used || []), ...hits.filter((h) => h.kind !== 'dossier').map((h) => h.id)])];
       return hits.length ? hits.map((h) => ({ title: h.title, content: h.content, tags: h.tags })) : 'Nothing in the brain on that yet.';
     },
     brain_save: async ({ kind, title, content, tags, role }) => {
