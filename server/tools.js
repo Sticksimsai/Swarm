@@ -13,11 +13,6 @@ const DEFS = {
     description: 'Open a public web page in your live browser. Returns its title, visible text and links (repo, social and docs links first).',
     input_schema: { type: 'object', properties: { url: str('Full http(s) URL') }, required: ['url'] },
   },
-  browser_search: {
-    name: 'browser_search',
-    description: 'Search the web in your live browser. Returns the results page text and links.',
-    input_schema: { type: 'object', properties: { query: str('Search query, a few words') }, required: ['query'] },
-  },
   x_search: {
     name: 'x_search',
     description: 'Search recent public posts on X. Returns text, author handle, follower count, likes and reposts.',
@@ -82,7 +77,6 @@ const DEFS = {
 export function buildTools({ names, slot, task }) {
   const handlers = {
     browser_open: async ({ url }) => slot.open(url),
-    browser_search: async ({ query }) => slot.open('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(String(query).slice(0, 200))),
     x_search: async ({ query }) => xSearch(query),
     github_search_repos: async ({ query }) => github.searchRepos(String(query).slice(0, 200)),
     github_repo: async ({ repo }) => github.repoInfo(need(repo)),
