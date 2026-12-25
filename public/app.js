@@ -1250,6 +1250,7 @@ const ON = {
     if (i >= 0) S.tasks[i] = t; else S.tasks.push(t);
     renderTasks();
     if (view.id !== t.id || view.state === 'closed') return;
+    view.made = t.build || '';
     if (t.status === 'running' && !view.live) loadView(t); // it has just started
     else if (t.status !== 'running') { view.live = false; view.slots = view.slots.map((s) => ({ ...s, agentId: null, boxes: [] })); renderTabs(); $('when').textContent = STATUS[t.status]; $('when').className = ''; show({ kind: 'page' }); caption(); }
     heading(t);
