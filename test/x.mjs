@@ -1,5 +1,6 @@
 // X end to end against a stand-in for its API. Usage: node test/x.mjs
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 process.env.DATA_DIR = '/tmp/swarm-x-unit';
@@ -31,11 +32,24 @@ const sf = (n) => String(((BigInt(Date.now()) - 1288834974657n) << 22n) + BigInt
 const inbox = [], replies = [];
 let refuse = 1, sawQuery = null;
 const post = (n, author, text, parent) => { const p = { id: sf(n + 4194304 * 5), author_id: author, text, created_at: new Date().toISOString(), referenced_tweets: [{ type: 'replied_to', id: parent.id }] }; inbox.push([p, parent]); return p; };
+// single-use refresh tokens and codes, like the real thing
+let access = null, renew = null, challenge = null, renewals = 0;
+function tokens(q, f, send) {
+  if (q.headers.authorization !== 'Basic ' + Buffer.from('cid:shh').toString('base64')) return send(401, { error: 'unauthorized_client' });
+  const ok = f.get('grant_type') === 'authorization_code'
+    ? f.get('code') === 'good' && crypto.createHash('sha256').update(f.get('code_verifier')).digest('base64url') === challenge && f.get('redirect_uri') === 'http://localhost:4040/x/callback'
+    : renew && f.get('refresh_token') === renew;
+  if (!ok) return send(400, { error: 'invalid_grant' });
+  if (f.get('grant_type') === 'refresh_token') renewals++;
+  access = 'at-' + crypto.randomUUID(); renew = 'rt-' + crypto.randomUUID();
+  send(200, { access_token: access, refresh_token: renew, expires_in: renewals < 2 ? 301 : 7200 });
+}
 const fake = http.createServer(async (q, r) => {
   let body = ''; for await (const c of q) body += c;
   const u = new URL(q.url, 'http://x');
+  if (u.pathname === '/2/oauth2/token') return tokens(q, new URLSearchParams(body), (c, j) => r.writeHead(c, { 'content-type': 'application/json' }).end(JSON.stringify(j)));
   const send = (code, j) => r.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(j));
-  if (!/^OAuth .*oauth_signature="/.test(q.headers.authorization || '')) return send(401, { title: 'Unauthorized' });
+  if (q.headers.authorization !== 'Bearer ' + access) return send(401, { title: 'Unauthorized' });
   if (u.pathname === '/2/users/me') return send(200, { data: { id: '1', username: 'swarmbot' } });
   if (u.pathname === '/2/users/1/mentions') {
     sawQuery = u.searchParams;
@@ -46,12 +60,27 @@ const fake = http.createServer(async (q, r) => {
   send(404, {});
 }).listen(4041);
 inbox.push([{ id: '100', author_id: '3', text: '@bob @swarmbot', created_at: new Date().toISOString(), referenced_tweets: [{ type: 'replied_to', id: '50' }] }, bob]); // from before it was switched on
-const env = { ...process.env, PORT: '4040', DATA_DIR: '/tmp/swarm-x-data', SWARM_MOCK: '1', ALLOW_LOCAL: '1', BROWSERS: '1', ADMIN_KEY: 'k', PUBLIC_URL: 'https://swarm.test', X_API_BASE: 'http://localhost:4041', X_POLL_SECONDS: '0.4', X_API_KEY: 'a', X_API_SECRET: 'b', X_ACCESS_TOKEN: 'c', X_ACCESS_SECRET: 'd', CHROME_PATH: process.env.CHROME_PATH || '/usr/bin/google-chrome' };
+const env = { ...process.env, PORT: '4040', DATA_DIR: '/tmp/swarm-x-data', SWARM_MOCK: '1', ALLOW_LOCAL: '1', BROWSERS: '1', ADMIN_KEY: 'k', PUBLIC_URL: 'https://swarm.test', X_API_BASE: 'http://localhost:4041', X_POLL_SECONDS: '0.4', X_CLIENT_ID: 'cid', X_CLIENT_SECRET: 'shh', CHROME_PATH: process.env.CHROME_PATH || '/usr/bin/google-chrome' };
 fs.rmSync(env.DATA_DIR, { recursive: true, force: true });
 const server = spawn('node', ['server/index.js'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
 const state = async () => (await fetch('http://localhost:4040/api/state')).json();
 const until = async (fn, s = 15) => { for (let i = 0; i < s * 5; i++) { try { if (await fn()) return true; } catch { /* not up yet */ } await sleep(200); } return false; };
 try {
+  const site = 'http://localhost:4040';
+  const post2 = (key) => fetch(site + '/x/connect', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'key=' + key });
+  await until(async () => (await fetch(site + '/x/connect')).ok, 25);
+  check('the connect page shows the callback address', (await (await fetch(site + '/x/connect')).text()).includes('http://localhost:4040/x/callback'));
+  check('connecting needs the summon key', (await post2('wrong')).status === 401);
+  const go2 = await post2('k');
+  const to = new URL(go2.headers.get('location'));
+  challenge = to.searchParams.get('code_challenge');
+  const cookie = go2.headers.get('set-cookie').split(';')[0];
+  check('it goes to X to be approved', to.origin === 'https://x.com' && to.searchParams.get('scope').includes('offline.access') && /HttpOnly/i.test(go2.headers.get('set-cookie')));
+  const back = (st, c, h) => fetch(`${site}/x/callback?state=${st}&code=${c}`, { redirect: 'manual', headers: h ? { cookie: h } : {} });
+  check('another browser cannot finish it', (await back(to.searchParams.get('state'), 'good')).status === 400 && access === null);
+  check('the right one can', (await back(to.searchParams.get('state'), 'good', cookie)).status === 303);
+  check('and only once', (await back(to.searchParams.get('state'), 'good', cookie)).status === 502);
+  check('tokens are private on disk', (fs.statSync(env.DATA_DIR + '/x-auth.json').mode & 0o777) === 0o600);
   check('the account is recognised', await until(async () => (await state()).config.xHandle === 'swarmbot', 25));
   await sleep(900);
   check('old tags are left alone', (await state()).tasks.length === 0);
@@ -73,5 +102,9 @@ try {
   await sleep(1200);
   check('only new tags are asked for', BigInt(sawQuery.get('since_id')) >= BigInt(inbox.at(-1)[0].id));
   check('the run finishes without a second answer', await until(async () => (await state()).tasks[0].status === 'done', 60) && replies.filter((r) => r.reply.in_reply_to_tweet_id === t1.id).length === 1);
-  check('no key reaches the site', !/X_API|oauth/i.test(JSON.stringify(await state())));
+  check('the sign-in renews itself', renewals >= 2, String(renewals));
+  const seen = JSON.stringify(await state()) + (await (await fetch(site + '/x/connect')).text()) + (await (await fetch(site + '/api/dataset', { headers: { 'x-admin-key': 'k' } })).text()) + fs.readFileSync(env.DATA_DIR + '/swarm.json', 'utf8');
+  check('no key or token reaches the site or the dataset', !/X_API|oauth_|shh|at-[0-9a-f]{8}|rt-[0-9a-f]{8}/i.test(seen));
+  renew = 'gone'; access = 'gone';
+  check('a dead sign-in says so', await until(async () => /connect the account again/.test(await (await fetch(site + '/x/connect')).text()), 10));
 } catch (e) { console.log('FAIL exception', e.message); fail++; } finally { server.kill('SIGTERM'); fake.close(); await sleep(400); process.exit(fail ? 1 : 0); }

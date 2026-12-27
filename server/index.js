@@ -10,7 +10,7 @@ import { MODEL, live, mock } from './agent.js';
 import { ROLES, agents, publicAgent, config, enqueue, rebuild, summonFromX, startQueue, runsToday } from './orchestrator.js';
 import { readBuild, dress, HEADERS } from './build.js';
 import { forkEnabled } from './github.js';
-import { startListener, xSearchEnabled, xState } from './x.js';
+import { startListener, xSearchEnabled, xState, xClientReady, xConnected, beginConnect, finishConnect } from './x.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
@@ -29,6 +29,41 @@ const SITE = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').r
 app.get(['/', '/index.html'], (_req, res) => res.set('Cache-Control', 'no-cache').type('html').send(page.replaceAll('content="/og.png"', `content="${SITE}/og.png"`)));
 
 app.use(express.static(PUBLIC, { maxAge: 0, setHeaders: (res, file) => { if (file.endsWith('.woff2')) res.set({ 'Cache-Control': 'public, max-age=31536000', 'Access-Control-Allow-Origin': '*' }); } }));
+
+// Sign the swarm's own X account in, once. Needs the summon key.
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const xBack = (req) => `${req.get('x-forwarded-proto') === 'https' || !/^(localhost|127\.)/.test(req.get('host') || '') ? 'https' : 'http'}://${req.get('host')}/x/callback`;
+function xPage(req, res, note = '', code = 200) {
+  const on = xConnected() && xState.handle;
+  res.status(code).set({ 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' }).type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect X</title><link rel="icon" href="/icon.png"><style>
+body{margin:0;background:#000;color:#fff;font:17px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}main{width:min(560px,100% - 40px);padding:40px 0}h1{font-size:34px;letter-spacing:-.02em;margin:0 0 8px}p{color:#c9c9c9;margin:0 0 18px}b{color:#fff}code{display:block;border:1px solid #5a5a5a;padding:12px 14px;font:14px ui-monospace,monospace;overflow-wrap:anywhere;color:#fff;margin:6px 0 20px;user-select:all}label{display:block;margin-bottom:6px}input{width:100%;box-sizing:border-box;background:#000;color:#fff;border:1px solid #8a8a8a;padding:13px 14px;font:inherit}button{margin-top:14px;width:100%;background:#fff;color:#000;border:0;padding:14px;font:600 17px system-ui;cursor:pointer}:focus-visible{outline:3px solid #fff;outline-offset:3px}.note{border-left:4px solid #fff;padding:4px 0 4px 14px;color:#fff}a{color:#fff}</style><main>
+<h1>${on ? `Connected as @${esc(xState.handle)}` : 'Connect X'}</h1>${note ? `<p class="note">${esc(note)}</p>` : ''}${xState.problem ? `<p class="note">${esc(xState.problem)}</p>` : ''}
+${!xClientReady ? '<p>Add <b>X_CLIENT_ID</b> and <b>X_CLIENT_SECRET</b> to this service in Render first, then come back here.</p><p>Callback URL to paste into the X console:</p>' : `<p>${on ? 'Tag it under any post and a swarm starts. To use a different account, connect again.' : 'Log in to X as the account people will tag, then press the button. X will ask you to approve it.'}</p><p>This must be in the X app's callback URLs, exactly:</p>`}
+<code>${esc(xBack(req))}</code>
+${xClientReady ? `<form method="post" action="/x/connect"><label for="k">Summon key</label><input id="k" name="key" type="password" autocomplete="current-password" required><button>${on ? 'Connect again' : 'Connect X account'}</button></form>` : ''}<p style="margin-top:22px"><a href="/">Back to Swarm</a></p></main></html>`);
+}
+app.get('/x/connect', (req, res) => xPage(req, res));
+app.post('/x/connect', express.urlencoded({ extended: false, limit: '2kb' }), (req, res) => {
+  if (!xClientReady) return xPage(req, res);
+  if (!keyOk(req.body && req.body.key)) return xPage(req, res, 'That is not the summon key.', 401);
+  const { state, url } = beginConnect(xBack(req));
+  // the same browser has to come back, so nobody can be tricked into connecting someone else's account
+  res.cookie('xstate', state, { httpOnly: true, sameSite: 'lax', secure: xBack(req).startsWith('https'), maxAge: 600_000, path: '/x' });
+  res.redirect(303, url);
+});
+app.get('/x/callback', async (req, res) => {
+  const mine = /(?:^|;\s*)xstate=([\w-]+)/.exec(req.get('cookie') || '');
+  res.clearCookie('xstate', { path: '/x' });
+  if (req.query.error) return xPage(req, res, 'X did not connect the account. Press the button to try again.', 400);
+  if (!mine || typeof req.query.code !== 'string' || req.query.state !== mine[1]) return xPage(req, res, 'That sign-in did not start here. Press the button to try again.', 400);
+  try {
+    await finishConnect(mine[1], req.query.code);
+    res.redirect(303, '/x/connect');
+  } catch (e) {
+    console.error('[x] connect:', e.message);
+    xPage(req, res, e.message, 502);
+  }
+});
 
 // Short links for posts: /v4 opens Swarm v4.
 app.get(/^\/v(\d{1,6})$/, (req, res) => {

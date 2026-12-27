@@ -1,7 +1,10 @@
 // X (Twitter): someone tags the swarm's account under a post, a swarm starts on that post, and the
-// account answers them once with a link. Off until the account's four keys are set.
+// account answers them once with a link. The account signs in once at /x/connect (OAuth 2.0); older
+// X apps can use their four OAuth 1.0a keys instead.
 import crypto from 'node:crypto';
-import { db, save, log } from './store.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, save, log, DATA_DIR } from './store.js';
 
 const API = (process.env.X_API_BASE || 'https://api.x.com') + '/2';
 const BEARER = process.env.X_BEARER_TOKEN || '';
@@ -14,8 +17,81 @@ const KEYS = {
 const POLL_MS = Math.max(process.env.X_API_BASE ? 0.3 : 15, Number(process.env.X_POLL_SECONDS || 30)) * 1000;
 
 export const xSearchEnabled = !!BEARER; // lets the Scout search X as well; optional
-export const xEnabled = Object.values(KEYS).every(Boolean) && process.env.X_LISTEN !== '0';
+const CLIENT = { id: (process.env.X_CLIENT_ID || '').trim(), secret: (process.env.X_CLIENT_SECRET || '').trim() };
+const oldKeys = Object.values(KEYS).every(Boolean);
+export const xClientReady = !!CLIENT.id;
+export const xEnabled = (oldKeys || xClientReady) && process.env.X_LISTEN !== '0';
 export const xState = { handle: null, problem: null };
+
+// ---- signing in once (OAuth 2.0 with PKCE) ----
+// The account's tokens live in their own file on the disk, readable only by the server, and never
+// go into the database, the dataset, the logs or the site.
+const AUTH_FILE = path.join(DATA_DIR, 'x-auth.json');
+let auth = null;
+try { auth = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8')); } catch { /* not connected yet */ }
+if (auth && auth.client !== CLIENT.id) auth = null; // tokens from another app are no use
+export const xConnected = () => oldKeys || !!auth;
+function keepAuth(t) {
+  // each refresh token works once, so the new one must be on disk before it is needed
+  auth = { client: CLIENT.id, access: t.access_token, refresh: t.refresh_token || (auth && auth.refresh), until: Date.now() + (Number(t.expires_in) || 7200) * 1000 };
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = AUTH_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(auth), { mode: 0o600 });
+  fs.renameSync(tmp, AUTH_FILE);
+}
+async function askToken(form) {
+  const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
+  if (CLIENT.secret) headers.Authorization = 'Basic ' + Buffer.from(`${encodeURIComponent(CLIENT.id)}:${encodeURIComponent(CLIENT.secret)}`).toString('base64');
+  const res = await fetch(API + '/oauth2/token', { method: 'POST', headers, body: new URLSearchParams({ client_id: CLIENT.id, ...form }), signal: AbortSignal.timeout(20_000) });
+  const json = await res.json().catch(() => ({}));
+  if (res.ok && json.access_token) return json;
+  const e = new Error(`X would not sign in (${res.status}): ${json.error_description || json.error || json.detail || 'no reason given'}`.slice(0, 220));
+  e.status = res.status;
+  e.expired = json.error === 'invalid_grant' || json.error === 'invalid_request';
+  throw e;
+}
+let refreshing = null;
+function refresh() {
+  return (refreshing ||= (async () => {
+    try { keepAuth(await askToken({ grant_type: 'refresh_token', refresh_token: auth.refresh })); } catch (e) {
+      if (!e.expired) throw e;
+      auth = null;
+      fs.rmSync(AUTH_FILE, { force: true });
+      throw new Error('The X sign-in has run out. Open /x/connect and connect the account again');
+    } finally { refreshing = null; }
+  })());
+}
+
+const pending = new Map(); // sign-ins under way
+export function beginConnect(redirect) {
+  for (const [k, v] of pending) if (Date.now() - v.at > 10 * 60_000) pending.delete(k);
+  const state = crypto.randomBytes(24).toString('base64url');
+  const verifier = crypto.randomBytes(48).toString('base64url');
+  pending.set(state, { verifier, redirect, at: Date.now() });
+  const q = new URLSearchParams({ response_type: 'code', client_id: CLIENT.id, redirect_uri: redirect, scope: 'tweet.read tweet.write users.read offline.access', state, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' });
+  return { state, url: `https://x.com/i/oauth2/authorize?${q}` };
+}
+export async function finishConnect(state, code) {
+  const p = pending.get(state);
+  pending.delete(state);
+  if (!p || Date.now() - p.at > 10 * 60_000) throw new Error('That sign-in took too long. Start again');
+  keepAuth(await askToken({ grant_type: 'authorization_code', code, redirect_uri: p.redirect, code_verifier: p.verifier }));
+  me = null;
+  resumeAt = 0;
+  db.meta.xSince = fromNow(); // tags from before it was connected are not summons
+  save();
+  await whoami();
+  xState.problem = null;
+  return me.username;
+}
+const fromNow = () => String((BigInt(Date.now()) - 1288834974657n) << 22n);
+let me = null;
+async function whoami() {
+  const d = (await call('GET', '/users/me')).data;
+  me = { id: d.id, username: d.username };
+  xState.handle = d.username;
+  console.log(`[x] listening for tags of @${d.username}`);
+}
 
 // ---- signing (OAuth 1.0a) ----
 const pct = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
@@ -35,17 +111,20 @@ export function sign(method, url, params, keys = KEYS, fixed = {}) {
 }
 
 let resumeAt = 0;
-async function call(method, path, params = {}, body = null) {
+async function call(method, path, params = {}, body = null, again = true) {
+  if (!oldKeys && auth && Date.now() > auth.until - 300_000) await refresh();
+  if (!xConnected()) throw new Error('No X account is connected');
   const url = API + path;
   const query = Object.entries(params).map(([k, v]) => `${pct(k)}=${pct(v)}`).join('&');
   const res = await fetch(query ? `${url}?${query}` : url, {
     method,
-    headers: { Authorization: sign(method, url, params), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { Authorization: oldKeys ? sign(method, url, params) : `Bearer ${auth.access}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(20_000),
   });
   const json = await res.json().catch(() => ({}));
   if (res.ok) return json;
+  if (res.status === 401 && !oldKeys && again) { await refresh(); return call(method, path, params, body, false); }
   if (res.status === 429) resumeAt = Math.min(Date.now() + 16 * 60_000, Math.max(Date.now() + 60_000, Number(res.headers.get('x-rate-limit-reset') || 0) * 1000));
   const e = new Error(`X answered ${res.status}: ${json.detail || json.title || 'request refused'}`.slice(0, 220));
   e.status = res.status;
@@ -144,18 +223,12 @@ async function sendReplies() {
 export async function startListener(onSummon) {
   if (!xEnabled) return;
   // the first time round, start from now: old tags are not summons
-  db.meta.xSince ||= String((BigInt(Date.now()) - 1288834974657n) << 22n);
+  db.meta.xSince ||= fromNow();
   db.meta.xStopped ||= [];
   save();
-  let me = null;
   const newer = (a, b) => (BigInt(a) > BigInt(b) ? a : b);
   const look = async () => {
-    if (!me) {
-      const d = (await call('GET', '/users/me')).data;
-      me = { id: d.id, username: d.username };
-      xState.handle = d.username;
-      console.log(`[x] listening for tags of @${d.username}`);
-    }
+    if (!me) await whoami();
     const posts = [], parents = new Map(), users = new Map();
     let page = null;
     for (let i = 0; i < 5; i++) {
@@ -183,7 +256,7 @@ export async function startListener(onSummon) {
   };
   const tick = async () => {
     try {
-      if (Date.now() >= resumeAt) {
+      if (xConnected() && Date.now() >= resumeAt) {
         await look();
         await sendReplies();
         xState.problem = null;
@@ -191,6 +264,7 @@ export async function startListener(onSummon) {
     } catch (e) {
       if (xState.problem !== e.message) console.error('[x]', e.message);
       xState.problem = e.message;
+      if (!xConnected()) xState.handle = null;
     }
     setTimeout(tick, xState.problem ? Math.max(POLL_MS, process.env.X_API_BASE ? 0 : 60_000) : POLL_MS).unref();
   };
