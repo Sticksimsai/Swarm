@@ -86,6 +86,12 @@ async function mockCreate({ system, tools, messages }, onDelta, onCode) {
   }
   if (role === 'Builder' && turn === 2) return use('edit_build', { edits: [{ find: '0 bees</button>', replace: 'No bees yet</button>' }] }, 'Scripted step. The button label could say more, so changing it.');
   if (role === 'Builder' && turn === 3) return use('try_build', { steps: [{ click: 'No bees yet' }, { wait: 200 }] }, 'Scripted step. Pressing the button to be sure it works.');
+  if (has('code_edit')) {
+    if (turn === 0) return use('code_read', { path: 'app.js' }, 'Scripted step. Reading the file the request belongs in.');
+    if (turn === 1) return use('code_edit', { path: 'app.js', edits: [{ find: 'const score = 0;', replace: 'const score = 0;\nconst leaderboard = [];' }] }, 'Scripted step. Adding the leaderboard.');
+    if (turn === 2) return use('code_write', { path: process.env.MOCK_BAD_PATH || 'leaderboard.js', content: 'const rows = [];\n' }, 'Scripted step. Adding a file for it.');
+    if (turn === 3) return use('code_write', { path: 'package.json', content: '{}' }, 'Scripted step. Trying a file that is off limits.');
+  }
   if (role === 'Scribe') for (let i = 1; i < 9; i++) { onCode('finish', '# Scripted headline about fee splits\n\nThis run used the test model, and the browser activity was real. '.repeat(3).slice(0, i * 30)); await sleep(160); }
   if (role === 'Builder' && turn === 1) return use('publish_build', { title: 'Scripted build', html: '<!doctype html><html><head><title>Scripted build</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4c20d;font:600 28px Archivo}button{font:inherit;padding:16px 28px}</style></head><body><main><h1>Scripted build</h1><button onclick="this.textContent=++n+\' bees\'">0 bees</button><script>let n=0</script></main></body></html>' }, 'Scripted step. Building the first working version as one page.');
   if (role === 'Learner' && turn < 4) return use('brain_save', { kind: ['style', 'interface', 'prompting', 'mechanics'][turn], title: `Scripted ${['style', 'interface', 'prompting', 'mechanics'][turn]} lesson`, content: 'A scripted note from the test model, standing in for a real lesson.' }, 'Scripted step. Turning this run into a lesson.');

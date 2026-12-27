@@ -7,6 +7,31 @@ import { xSearch, xSearchEnabled } from './x.js';
 const str = (description) => ({ type: 'string', description });
 
 const DEFS = {
+  code_files: {
+    name: 'code_files',
+    description: "List the files in the fork, with sizes in bytes. Narrow it by folder or by part of a file's name.",
+    input_schema: { type: 'object', properties: { folder: str('Only this folder (optional)'), contains: str('Only paths containing this (optional)') } },
+  },
+  code_read: {
+    name: 'code_read',
+    description: 'Read a file as it stands now, with your own changes in it. Long files come in parts.',
+    input_schema: { type: 'object', properties: { path: str('File path'), from_line: { type: 'integer', description: 'Line to start from (optional)' } }, required: ['path'] },
+  },
+  code_edit: {
+    name: 'code_edit',
+    description: 'Change an existing file. Each edit replaces one exact piece of text that appears once in the file.',
+    input_schema: { type: 'object', properties: { path: str('File path'), edits: { type: 'array', items: { type: 'object', properties: { find: str('Exact text to replace, long enough to appear only once'), replace: str('What to put there') }, required: ['find', 'replace'] } } }, required: ['path', 'edits'] },
+  },
+  code_write: {
+    name: 'code_write',
+    description: 'Make a new file, or replace a small one completely.',
+    input_schema: { type: 'object', properties: { path: str('File path'), content: str('The whole file') }, required: ['path', 'content'] },
+  },
+  code_undo: {
+    name: 'code_undo',
+    description: 'Put one file back to the original.',
+    input_schema: { type: 'object', properties: { path: str('File path') }, required: ['path'] },
+  },
   browser_open: {
     name: 'browser_open',
     description: 'Open a public web page in your live browser. Returns its title, visible text and links (repo, social and docs links first).',
@@ -81,8 +106,9 @@ const DEFS = {
   },
 };
 
-export function buildTools({ names, slot, task }) {
+export function buildTools({ names, slot, task, code }) {
   const handlers = {
+    ...(code ? code.handlers : {}),
     browser_open: async ({ url }) => slot.open(url),
     x_search: async ({ query }) => xSearch(query),
     github_search_repos: async ({ query }) => github.searchRepos(String(query).slice(0, 200)),
@@ -126,6 +152,7 @@ export function buildTools({ names, slot, task }) {
   };
   const usable = names.filter((n) => {
     if (n === 'x_search') return xSearchEnabled;
+    if (n.startsWith('code_')) return !!code;
     if (n.startsWith('browser_') || n.endsWith('_build')) return !!(slot && slot.page);
     return true;
   });

@@ -267,7 +267,9 @@ details .doc { font-size: 15px; padding: 6px 0 16px; }
   .strip .bee { height: 50px; }
   #vFacts { display: none; }
   .act { padding: 9px 11px; margin-left: 12px; }
-  .act + .act { margin-left: 0; }
+  .act ~ .act { margin-left: 12px; }
+  .strip { column-gap: 0; }
+  #vTitle { margin-left: 12px; }
   #vTitle { flex: 1 0 60%; }
   .desk { flex: none; overflow: visible; }
   .window { position: relative; left: 0 !important; top: 0 !important; width: 100% !important; border-radius: 0; border-inline: 0; transition: none; }

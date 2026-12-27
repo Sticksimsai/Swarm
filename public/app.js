@@ -418,6 +418,7 @@ async function loadView(t) {
   play(t, d.recording, token);
 }
 const forkUrl = (t) => (t.fork ? `https://github.com/${t.fork}${t.forkPath ? `/tree/HEAD/${t.forkPath}` : ''}` : '#');
+const codeUrl = (t) => (t.changes ? `https://github.com/${t.fork}/compare/${encodeURIComponent(t.changes.base)}...${t.changes.branch}` : '#');
 function heading(t) {
   view.made = t.build || '';
   $('vTitle').textContent = name(t);
@@ -428,6 +429,8 @@ function heading(t) {
   $('vBuild').hidden = !t.build;
   $('vFork').href = forkUrl(t);
   $('vFork').hidden = !t.fork;
+  $('vCode').href = codeUrl(t);
+  $('vCode').hidden = !t.changes;
 }
 
 // A finished swarm plays on one shared clock, counted from the moment it finished. Whoever looks,
@@ -515,6 +518,10 @@ const DOING = [
   [/^(?:publish) build (.*)/, (m) => ['Putting together', m[1]]],
   [/^edit build/, () => ['Improving the build', '']],
   [/^try build/, () => ['Testing the build', '']],
+  [/^code files/, () => ['Looking through the fork', '']],
+  [/^code read (.*)/, (m) => ['Reading', m[1]]],
+  [/^code (?:edit|write) (.*)/, (m) => ['Changing the code in', m[1]]],
+  [/^changed the code in (.*)/, (m) => ['Changed the code in', m[1]]],
   [/^forked (.*)/, (m) => ['Forked', m[1]]],
 ];
 const RESTING = { scribe: 'Writing the article', learner: 'Writing down what it learned', builder: 'Planning the build', reader: 'Thinking about the code' };
@@ -1135,6 +1142,7 @@ async function openReader(kind, id) {
     if (!t) { doc.append(el('p', null, 'Could not load this one. Reload to try again.')); body.append(doc); return; }
     if (t.repo) add(`${t.repo}${t.repoLicence ? ` (${t.repoLicence})` : ''}`, 'https://github.com/' + t.repo, true);
     if (t.fork) add('fork: ' + t.fork, forkUrl(t), true);
+    if (t.changes) add(`code changes in ${t.changes.files} ${t.changes.files === 1 ? 'file' : 'files'}, not run or tested`, codeUrl(t), true);
     if (kind === 'build') {
       if (x.live) {
         add('open full page', '/builds/' + id, true);

@@ -294,6 +294,7 @@ export function taskSummary(t) {
     repo: t.repo || null,
     fork: t.fork || null,
     forkPath: t.forkPath || null,
+    changes: t.codeBranch ? { branch: t.codeBranch, base: t.codeBase, files: t.codeFiles } : null,
     error: t.error || null,
     build: t.build ? t.build.title : null,
     redo: !!t.redo,

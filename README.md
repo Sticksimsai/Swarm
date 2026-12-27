@@ -11,7 +11,7 @@ real repo, reads the code, forks it and designs its own version, live on a dark 
 | Hunter | Finds the official repo and checks it is the real one | yes |
 | Mapper | Tears the product down from the outside | yes |
 | Reader | Reads the code: built vs promised, licence, red flags | yes |
-| Forker | Forks the repo (open licences only, plain code, no model) | no |
+| Forker | Forks the repo (open licences only), then works the request into its code on a branch | no |
 | Builder | Builds the swarm's own version as a working page, looks at it in the browser, tests and improves it | yes |
 | Scribe | Writes the dossier | no |
 | Learner | Turns the run into lessons for later swarms | no |
@@ -79,14 +79,17 @@ Set `ANTHROPIC_API_KEY`; Render generates `ADMIN_KEY`. Everything else is option
   A second tag on the same post is pointed at the first swarm. Private people and pile-ons are screened
   out first. `X_LISTEN=0` switches it all off. `X_BEARER_TOKEN` also lets the Scout search X.
 - **Forking**: `GITHUB_TOKEN` + `FORK_ENABLED=1`. Only repos with an open licence are forked. Our version is committed to
-  `swarm/v<number>/` in the fork; the original code is left as it was. Use a separate GitHub account for this, with a classic
+  `swarm/v<number>/` in the fork; the default branch keeps the original code as it was.
+  When the tag asks for something, an agent also works it into the project's own code on the branch `swarm/v<number>`. It can
+  only propose edits: `server/code.js` refuses dependency, script, build, licence and secret files, drops changes that no
+  longer parse, and makes the one commit. Nothing is run, and no pull request is opened. Use a separate GitHub account for this, with a classic
   token that has only `public_repo`, so the server never holds a key to your own repositories.
 - **Scout mode**: `SCOUT=1`. When idle, the swarm works trending GitHub repos by itself.
 
 ## Safety built in
 
 - Browsers can only reach the public internet (no localhost or private addresses).
-- Forked code is never executed, and no model can write to GitHub: the server commits the finished build itself.
+- Forked code is never executed, and no model holds the GitHub key: agents propose files, and the server checks and commits them.
 - The swarm never writes `.github/` files into a fork.
 - Pages, posts and repos are treated as untrusted data in every agent's instructions.
 - `MAX_TASKS_PER_DAY` caps spend; manual summons need `ADMIN_KEY`.

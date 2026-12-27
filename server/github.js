@@ -157,6 +157,40 @@ export async function writeFile(fork, path, content, message) {
   throw lastErr;
 }
 
+// ---- a whole change to a fork, as one commit on a branch of its own ----
+export async function forkHead(fork) {
+  let last = null;
+  for (let attempt = 0; attempt < 7; attempt++) { // a new fork takes a while to fill up
+    try {
+      const { default_branch: branch } = await gh(`/repos/${fork}`);
+      // an older fork is brought up to date first; if it cannot be, work from what it has
+      if (attempt === 0) await gh(`/repos/${fork}/merge-upstream`, { method: 'POST', body: { branch } }).catch(() => {});
+      const sha = (await gh(`/repos/${fork}/git/ref/heads/${enc(branch)}`)).object.sha;
+      const commit = await gh(`/repos/${fork}/git/commits/${sha}`);
+      const tree = await gh(`/repos/${fork}/git/trees/${commit.tree.sha}?recursive=1`);
+      return { branch, sha, tree: commit.tree.sha, files: tree.tree.filter((f) => f.type === 'blob').map((f) => ({ path: f.path, sha: f.sha, size: f.size || 0, mode: f.mode })) };
+    } catch (e) {
+      last = e;
+      if (e.status !== 404 && e.status !== 409) break;
+      await new Promise((r) => setTimeout(r, process.env.GITHUB_API_BASE ? 200 : 4000 * (attempt + 1)));
+    }
+  }
+  throw last;
+}
+export const blob = async (repo, sha) => Buffer.from((await gh(`/repos/${repo}/git/blobs/${sha}`)).content || '', 'base64').toString('utf8');
+
+export async function commitAll(fork, base, branch, message, files) {
+  if (!forkEnabled) throw new Error('Writing is switched off (needs GITHUB_TOKEN and FORK_ENABLED=1)');
+  if (!/^swarm\/v\d+$/.test(branch) || branch === base.branch) throw new Error('The swarm only writes to its own branches');
+  const tree = await gh(`/repos/${fork}/git/trees`, { method: 'POST', body: { base_tree: base.tree, tree: files.map((f) => ({ path: f.path, mode: '100644', type: 'blob', content: f.content })) } });
+  const commit = await gh(`/repos/${fork}/git/commits`, { method: 'POST', body: { message, tree: tree.sha, parents: [base.sha] } });
+  try { await gh(`/repos/${fork}/git/refs`, { method: 'POST', body: { ref: `refs/heads/${branch}`, sha: commit.sha } }); } catch (e) {
+    if (e.status !== 422) throw e; // it is there already, from an earlier go at the same swarm
+    await gh(`/repos/${fork}/git/refs/heads/${enc(branch)}`, { method: 'PATCH', body: { sha: commit.sha, force: true } });
+  }
+  return { branch, from: base.branch };
+}
+
 // Fresh, fast-rising repos for scout mode.
 export async function trending() {
   const since = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
