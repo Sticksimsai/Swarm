@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 let fail = 0;
 const check = (name, ok, extra = '') => { console.log(ok ? 'PASS' : 'FAIL', name, ok ? '' : extra); if (!ok) fail++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const repos = { 'ann/open': 'mit', 'bob/closed': null, 'hive/own': 'mit' };
+const repos = { 'ann/open': 'mit-0', 'bob/closed': null, 'hive/own': 'mit' };
 const forks = [], commits = [];
 let notReady = 2; // a fresh fork is not there straight away
 const gh = http.createServer(async (q, r) => {

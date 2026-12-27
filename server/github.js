@@ -7,7 +7,7 @@ const FORK_ORG = process.env.GITHUB_FORK_ORG || '';
 
 // Licences that allow modifying and redistributing the code.
 export const OPEN_LICENCES = new Set([
-  'mit', 'apache-2.0', 'bsd-2-clause', 'bsd-3-clause', 'isc', 'mpl-2.0', 'unlicense', '0bsd', 'cc0-1.0',
+  'mit', 'mit-0', 'zlib', 'bsl-1.0', 'wtfpl', 'epl-2.0', 'eupl-1.2', 'artistic-2.0', 'bsd-3-clause-clear', 'bsd-4-clause', 'ncsa', 'postgresql', 'apache-2.0', 'bsd-2-clause', 'bsd-3-clause', 'isc', 'mpl-2.0', 'unlicense', '0bsd', 'cc0-1.0',
   'gpl-2.0', 'gpl-3.0', 'agpl-3.0', 'lgpl-2.1', 'lgpl-3.0',
 ]);
 

@@ -244,6 +244,11 @@ function skip(task, roleId, why) {
 async function forkIt(task) {
   if (!task.repo) return skip(task, 'forker', 'No repository to fork');
   if (!github.forkEnabled) return skip(task, 'forker', 'Forking is switched off');
+  if (!task.repoOpen) {
+    // an older run may have judged the licence differently
+    const info = await github.repoInfo(task.repo).catch(() => null);
+    if (info) Object.assign(task, { repoLicence: info.licence || 'none', repoOpen: info.open_licence });
+  }
   if (!task.repoOpen) return skip(task, 'forker', `Not forked: no open licence (${task.repoLicence})`);
   setAgent('forker', { status: 'working', action: `forking ${task.repo}` });
   mark(task, 'forker', 'working');
