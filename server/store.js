@@ -292,6 +292,7 @@ export function taskSummary(t) {
     finishedAt: t.finishedAt || null,
     repo: t.repo || null,
     fork: t.fork || null,
+    forkPath: t.forkPath || null,
     error: t.error || null,
     build: t.build ? t.build.title : null,
     redo: !!t.redo,

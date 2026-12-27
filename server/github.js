@@ -1,6 +1,7 @@
 // GitHub API helpers. Reading works without a token (low rate limit); forking and
 // writing need GITHUB_TOKEN and FORK_ENABLED=1.
-const TOKEN = process.env.GITHUB_TOKEN || '';
+const TOKEN = (process.env.GITHUB_TOKEN || '').trim();
+const API = process.env.GITHUB_API_BASE || 'https://api.github.com';
 export const forkEnabled = !!TOKEN && process.env.FORK_ENABLED === '1';
 const FORK_ORG = process.env.GITHUB_FORK_ORG || '';
 
@@ -19,7 +20,7 @@ export function cleanRepo(input) {
 }
 
 export async function gh(path, { method = 'GET', body } = {}) {
-  const res = await fetch('https://api.github.com' + path, {
+  const res = await fetch(API + path, {
     method,
     headers: {
       Accept: 'application/vnd.github+json',
@@ -107,13 +108,21 @@ export async function readFile(repo, path) {
   return Buffer.from(r.content || '', 'base64').toString('utf8').slice(0, 14_000);
 }
 
+// Said once at the start, so a wrong or expired token shows up before a swarm needs it.
+export async function whoForks() {
+  if (!forkEnabled) return console.log(process.env.FORK_ENABLED === '1' ? '[github] forking waits for GITHUB_TOKEN' : '[github] forking is off');
+  try { console.log(`[github] forks go to ${FORK_ORG || (await gh('/user')).login}`); } catch (e) { console.error('[github] the token does not work:', e.message); }
+}
+
 export async function forkRepo(repo) {
   if (!forkEnabled) throw new Error('Forking is switched off (needs GITHUB_TOKEN and FORK_ENABLED=1)');
   const info = await gh(`/repos/${repo}`);
   if (!info.license || !OPEN_LICENCES.has(info.license.key)) {
     throw new Error(`Not forking: ${repo} has no open licence (${info.license ? info.license.spdx_id : 'none found'})`);
   }
-  const fork = await gh(`/repos/${repo}/forks`, { method: 'POST', body: FORK_ORG ? { organization: FORK_ORG } : {} });
+  const fork = await gh(`/repos/${repo}/forks`, { method: 'POST', body: { default_branch_only: true, ...(FORK_ORG ? { organization: FORK_ORG } : {}) } });
+  // GitHub hands back the repository itself when it already belongs to this account; never write to that
+  if (!fork.fork || fork.full_name.toLowerCase() === info.full_name.toLowerCase()) throw new Error(`Not forking: ${repo} already belongs to the swarm's own GitHub account`);
   return { full_name: fork.full_name, url: fork.html_url, default_branch: fork.default_branch || info.default_branch };
 }
 
@@ -123,7 +132,7 @@ export async function writeFile(fork, path, content, message) {
   const clean = String(path || '').replace(/^\/+/, '');
   if (!clean || clean.includes('..')) throw new Error('Bad path');
   if (/^\.github\//i.test(clean)) throw new Error('The swarm does not write workflow or .github files');
-  if (Buffer.byteLength(content) > 100_000) throw new Error('File too large (100 KB limit)');
+  if (Buffer.byteLength(content) > 400_000) throw new Error('File too large');
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
@@ -142,7 +151,7 @@ export async function writeFile(fork, path, content, message) {
     } catch (e) {
       lastErr = e;
       if (e.status !== 404 && e.status !== 409) break;
-      await new Promise((r) => setTimeout(r, 3000));
+      await new Promise((r) => setTimeout(r, process.env.GITHUB_API_BASE ? 200 : 4000 * (attempt + 1))); // a big fork takes a while to appear
     }
   }
   throw lastErr;

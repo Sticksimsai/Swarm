@@ -76,20 +76,24 @@ Set `ANTHROPIC_API_KEY`; Render generates `ADMIN_KEY`. Everything else is option
   Limits: `X_MAX_PER_DAY` (10), `X_MAX_PER_PERSON` (2). Tagging with just "stop" opts a person out.
   A second tag on the same post is pointed at the first swarm. Private people and pile-ons are screened
   out first. `X_LISTEN=0` switches it all off. `X_BEARER_TOKEN` also lets the Scout search X.
-- **Forking**: `GITHUB_TOKEN` + `FORK_ENABLED=1`. Only repos with an open licence are forked.
+- **Forking**: `GITHUB_TOKEN` + `FORK_ENABLED=1`. Only repos with an open licence are forked. Our version is committed to
+  `swarm/v<number>/` in the fork; the original code is left as it was. Use a separate GitHub account for this, with a classic
+  token that has only `public_repo`, so the server never holds a key to your own repositories.
 - **Scout mode**: `SCOUT=1`. When idle, the swarm works trending GitHub repos by itself.
 
 ## Safety built in
 
 - Browsers can only reach the public internet (no localhost or private addresses).
-- Forked code is never executed. The swarm reads it and writes files through the GitHub API.
+- Forked code is never executed, and no model can write to GitHub: the server commits the finished build itself.
 - The swarm never writes `.github/` files into a fork.
 - Pages, posts and repos are treated as untrusted data in every agent's instructions.
 - `MAX_TASKS_PER_DAY` caps spend; manual summons need `ADMIN_KEY`.
 
 ## Test
 
-    node test/run.mjs
+    node test/run.mjs     # the whole pipeline and the page
+    node test/x.mjs       # tags and replies on X
+    node test/fork.mjs    # forking, and several swarms at once
 
 Runs the real server and real Chrome against a local page with a scripted model
 (`SWARM_MOCK=1`), so the pipeline, tools, streams and dashboard are exercised without a key.

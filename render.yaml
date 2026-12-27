@@ -27,8 +27,8 @@ services:
         value: "0"
       - key: GITHUB_TOKEN
         sync: false
-      - key: FORK_ENABLED
-        value: "0"
+      - key: FORK_ENABLED    # starts once GITHUB_TOKEN is set
+        value: "1"
       - key: X_CLIENT_ID     # these two, then /x/connect, switch on tagging and replies on X
         sync: false
       - key: X_CLIENT_SECRET

@@ -417,6 +417,7 @@ async function loadView(t) {
   }
   play(t, d.recording, token);
 }
+const forkUrl = (t) => (t.fork ? `https://github.com/${t.fork}${t.forkPath ? `/tree/HEAD/${t.forkPath}` : ''}` : '#');
 function heading(t) {
   view.made = t.build || '';
   $('vTitle').textContent = name(t);
@@ -425,6 +426,8 @@ function heading(t) {
   $('vDossier').hidden = t.status !== 'done';
   $('vBuild').href = urlOf('#build-' + t.id);
   $('vBuild').hidden = !t.build;
+  $('vFork').href = forkUrl(t);
+  $('vFork').hidden = !t.fork;
 }
 
 // A finished swarm plays on one shared clock, counted from the moment it finished. Whoever looks,
@@ -1130,7 +1133,7 @@ async function openReader(kind, id) {
     const t = await fetch('/api/tasks/' + id).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (!t) { doc.append(el('p', null, 'Could not load this one. Reload to try again.')); body.append(doc); return; }
     if (t.repo) add(`${t.repo}${t.repoLicence ? ` (${t.repoLicence})` : ''}`, 'https://github.com/' + t.repo, true);
-    if (t.fork) add('fork: ' + t.fork, 'https://github.com/' + t.fork, true);
+    if (t.fork) add('fork: ' + t.fork, forkUrl(t), true);
     if (kind === 'build') {
       if (x.live) {
         add('open full page', '/builds/' + id, true);

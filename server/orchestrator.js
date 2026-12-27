@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, bus, save, emit, bump, log, newId, brainSave, brainSearch, playbook, styleSave, archiveRun, describe, prunePictures, runDir, loadRun, taskSummary } from './store.js';
 import { slots } from './browsers.js';
-import { FONTS, releaseDraft, dropDraft } from './build.js';
+import { FONTS, releaseDraft, dropDraft, readBuild } from './build.js';
 import { runAgent, suitable, live, mock, MODEL, MODELS, BUILD_MODEL } from './agent.js';
 import { buildTools } from './tools.js';
 import * as github from './github.js';
@@ -25,7 +25,7 @@ export const ROLES = [
   { id: 'mapper', name: 'Mapper', job: 'Tears down the product', browser: true, web: true, tools: ['browser_open', 'brain_search', 'brain_save'] },
   { id: 'reader', name: 'Reader', job: 'Reads the code', browser: true, tools: ['github_repo', 'github_list_dir', 'github_read_file', 'browser_open', 'brain_save'] },
   { id: 'forker', name: 'Forker', job: 'Forks it', tools: [] },
-  { id: 'builder', name: 'Builder', job: 'Builds our version', browser: true, model: BUILD_MODEL, effort: 'high', maxSteps: 18, maxTokens: 60000, tools: ['brain_search', 'publish_build', 'edit_build', 'try_build', 'github_list_dir', 'github_read_file', 'fork_write_file', 'brain_save'] },
+  { id: 'builder', name: 'Builder', job: 'Builds our version', browser: true, model: BUILD_MODEL, effort: 'high', maxSteps: 18, maxTokens: 60000, tools: ['brain_search', 'publish_build', 'edit_build', 'try_build', 'github_list_dir', 'github_read_file', 'brain_save'] },
   { id: 'scribe', name: 'Scribe', job: 'Writes the dossier', tools: [] },
   { id: 'learner', name: 'Learner', job: 'Turns the run into lessons', tools: ['brain_search', 'brain_save'] },
 ];
@@ -108,7 +108,7 @@ const PROMPTS = {
 
 ${prior(t, ['scout', 'mapper', 'reader'])}
 
-${t.fork ? `The swarm has forked the repository to ${t.fork}.` : 'There is no fork for this target.'}
+${t.fork ? `The swarm has forked the repository to ${t.fork}. Your finished build is added to that fork for you.` : 'There is no fork for this target.'}
 
 Styles measured from the original's pages by the browser (share of area, typefaces, sizes, corners):
 ${JSON.stringify((t.styles || []).slice(0, 3)).slice(0, 2600) || 'none measured'}
@@ -121,7 +121,7 @@ YOUR JOB: make the swarm's own version, a working single page someone would shar
 3. publish_build a complete first draft. You get pictures back.
 4. Review it hard. Compare it with the best work you know in that genre. List what looks generic, cramped, misaligned, flat, empty or unfinished, then fix all of it with edit_build. Do at least two such rounds, and rewrite it with publish_build if the concept itself is weak.
 5. Use try_build to go through the main thing a visitor does, start to finish, and once at phone size. Fix what breaks.
-6. Finish with the plan in markdown, starting with a "# " headline naming the build and what it does. Say what to keep, what to fix and what to add next, in order.${t.fork ? ' Also write the plan into the fork as SWARM.md using fork_write_file.' : ''}
+6. Finish with the plan in markdown, starting with a "# " headline naming the build and what it does. Say what to keep, what to fix and what to add next, in order.
 
 What good means here:
 - It works, with depth: real logic, real state, several things to do, and sensible results for odd input. Empty, loading, success and failure states are designed too. A game needs juice: easing, particles, impact, sound made with WebAudio (off until asked), a difficulty curve and a proper end screen.
@@ -241,6 +241,47 @@ function skip(task, roleId, why) {
   log(roleId, 'info', why, task.id);
 }
 
+async function forkIt(task) {
+  if (!task.repo) return skip(task, 'forker', 'No repository to fork');
+  if (!github.forkEnabled) return skip(task, 'forker', 'Forking is switched off');
+  if (!task.repoOpen) return skip(task, 'forker', `Not forked: no open licence (${task.repoLicence})`);
+  setAgent('forker', { status: 'working', action: `forking ${task.repo}` });
+  mark(task, 'forker', 'working');
+  try {
+    const f = await github.forkRepo(task.repo);
+    task.fork = f.full_name;
+    log('forker', 'tool', `forked ${task.repo} to ${f.full_name}`, task.id);
+    setAgent('forker', { status: 'done', action: '' });
+    mark(task, 'forker', 'done', f.full_name);
+  } catch (e) {
+    log('forker', 'error', e.message, task.id);
+    setAgent('forker', { status: 'failed', action: '' });
+    mark(task, 'forker', 'failed', e.message.slice(0, 200));
+  }
+}
+
+// Our version goes into the fork beside the original code, which is left as it was. The files are
+// chosen here, never by a model, because the models have been reading strangers' pages.
+async function pushToFork(task) {
+  if (!task.fork) return;
+  const name = `Swarm v${task.seq + 1}`, dir = `swarm/v${task.seq + 1}`;
+  const html = task.build && readBuild(task.id);
+  const files = [[`${dir}/README.md`, `${task.findings.builder || ''}\n\n---\n\nMade by [${name}](${linkTo(task)}) after reading [${task.repo}](https://github.com/${task.repo}). The original code keeps its own licence (${task.repoLicence}).\n`]];
+  if (html) files.unshift([`${dir}/index.html`, html]);
+  setAgent('forker', { status: 'working', action: `adding our version to ${task.fork}` });
+  try {
+    for (const [file, text] of files) await github.writeFile(task.fork, file, text, `${name}: ${file.endsWith('.html') ? 'our version' : 'what it is and what comes next'}`);
+    task.forkPath = dir;
+    log('forker', 'tool', `added our version to ${task.fork}`, task.id);
+    setAgent('forker', { status: 'done', action: '' });
+    mark(task, 'forker', 'done', task.fork);
+  } catch (e) {
+    log('forker', 'error', `Could not add our version to the fork: ${e.message}`, task.id);
+    setAgent('forker', { status: 'failed', action: '' });
+    mark(task, 'forker', 'failed', e.message.slice(0, 200));
+  }
+}
+
 // The draft replaces whatever visitors could see only once the Builder has stopped working on it.
 async function build(task) {
   dropDraft(task.id);
@@ -279,6 +320,8 @@ async function runRebuild(task) {
   log('system', 'info', `Building ${task.previous || 'our version'} again, better`, task.id);
   const res = await build(task);
   if (!res) { task.findings.builder = old.findings.builder; return; }
+  if (task.repo && !task.fork) await forkIt(task); // it may have run before forking was switched on
+  await pushToFork(task);
   const scribe = await runRole(task, 'scribe');
   if (scribe) task.dossier = scribe.report;
 }
@@ -322,27 +365,11 @@ async function runTask(task) {
   else skip(task, 'reader', 'No public repository found');
 
   // Phase 3: fork. Plain code, no model: only open-licensed repos, only when switched on.
-  if (!task.repo) skip(task, 'forker', 'No repository to fork');
-  else if (!github.forkEnabled) skip(task, 'forker', 'Forking is switched off');
-  else if (!task.repoOpen) skip(task, 'forker', `Not forked: no open licence (${task.repoLicence})`);
-  else {
-    setAgent('forker', { status: 'working', action: `forking ${task.repo}` });
-    mark(task, 'forker', 'working');
-    try {
-      const f = await github.forkRepo(task.repo);
-      task.fork = f.full_name;
-      log('forker', 'tool', `forked ${task.repo} to ${f.full_name}`, task.id);
-      setAgent('forker', { status: 'done', action: '' });
-      mark(task, 'forker', 'done', f.full_name);
-    } catch (e) {
-      log('forker', 'error', e.message, task.id);
-      setAgent('forker', { status: 'failed', action: '' });
-      mark(task, 'forker', 'failed', e.message.slice(0, 200));
-    }
-  }
+  await forkIt(task);
 
   // Phase 4 and 5: design the swarm's version, then write it all up.
   await build(task);
+  await pushToFork(task);
   const scribe = await runRole(task, 'scribe');
   if (!scribe) throw new Error(`The dossier could not be written (${task.agents.scribe.note})`);
 

@@ -10,7 +10,7 @@ import { MODEL, live, mock } from './agent.js';
 import { ROLES, agents, publicAgent, config, enqueue, rebuild, summonFromX, startQueue, runsToday } from './orchestrator.js';
 import { readBuild, dress, HEADERS } from './build.js';
 import { card } from './card.js';
-import { forkEnabled } from './github.js';
+import { forkEnabled, whoForks } from './github.js';
 import { startListener, xSearchEnabled, xState, xClientReady, xConnected, beginConnect, finishConnect } from './x.js';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -215,6 +215,7 @@ app.listen(PORT, () => {
   if (browserError) console.log('[swarm] browsers unavailable:', browserError);
   startListener(summonFromX);
   startQueue();
+  whoForks();
 });
 
 for (const sig of ['SIGTERM', 'SIGINT']) {

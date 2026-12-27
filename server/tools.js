@@ -37,15 +37,6 @@ const DEFS = {
     description: 'Read one file from a GitHub repository (first 14,000 characters).',
     input_schema: { type: 'object', properties: { repo: str('"owner/name"'), path: str('File path') }, required: ['repo', 'path'] },
   },
-  fork_write_file: {
-    name: 'fork_write_file',
-    description: "Create or replace one file in the swarm's fork of the target repository.",
-    input_schema: {
-      type: 'object',
-      properties: { path: str('File path in the fork'), content: str('Full file content'), message: str('Commit message') },
-      required: ['path', 'content'],
-    },
-  },
   publish_build: {
     name: 'publish_build',
     description: 'Publish a draft of the build as one complete HTML document with its CSS and JavaScript inside. It opens in your live browser and you get back pictures of it on a desktop and a phone, plus any script errors. It runs in a sealed sandbox: no network, no outside files, no storage, no forms that submit. Use this for the first draft or a full rewrite; use edit_build for changes.',
@@ -98,10 +89,6 @@ export function buildTools({ names, slot, task }) {
     github_repo: async ({ repo }) => github.repoInfo(need(repo)),
     github_list_dir: async ({ repo, path }) => github.listDir(need(repo), path || ''),
     github_read_file: async ({ repo, path }) => github.readFile(need(repo), path),
-    fork_write_file: async ({ path, content, message }) => {
-      if (!task.fork) throw new Error('There is no fork for this task');
-      return github.writeFile(task.fork, path, String(content), message);
-    },
     publish_build: async ({ title, html }) => {
       writeDraft(task.id, String(html || ''));
       task.draft = String(title || 'Untitled build').slice(0, 100);
@@ -140,7 +127,6 @@ export function buildTools({ names, slot, task }) {
   const usable = names.filter((n) => {
     if (n === 'x_search') return xSearchEnabled;
     if (n.startsWith('browser_') || n.endsWith('_build')) return !!(slot && slot.page);
-    if (n === 'fork_write_file') return !!task.fork;
     return true;
   });
   return { tools: usable.map((n) => DEFS[n]), handlers };
