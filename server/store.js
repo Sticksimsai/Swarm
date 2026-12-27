@@ -286,6 +286,7 @@ export function taskSummary(t) {
     source: t.source,
     target: t.target,
     summoner: t.summoner || null,
+    wish: t.wish || null,
     status: t.status,
     createdAt: t.createdAt,
     startedAt: t.startedAt || null,

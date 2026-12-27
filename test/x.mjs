@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 process.env.DATA_DIR = '/tmp/swarm-x-unit';
-const { sign, readTag } = await import('../server/x.js');
+const { sign, readTag, wishOf } = await import('../server/x.js');
 let fail = 0;
 const check = (name, ok, extra = '') => { console.log(ok ? 'PASS' : 'FAIL', name, ok ? '' : extra); if (!ok) fail++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,6 +25,8 @@ check('chat below a summon does not', tag('@ann @swarmbot what is this', { id: '
 check('a fresh tag further down does', !!tag('@ann hey @swarmbot look', { id: '52', author_id: '4', text: '@bob @swarmbot' }));
 check('its own posts do not', readTag({ id: '61', author_id: '1', text: '@swarmbot' }, bob, me) === null);
 check('a link in the tag wins', tag('@bob @swarmbot https://t.co/a', bob, { entities: { urls: [{ expanded_url: 'https://acme.dev' }] } })?.target === 'https://acme.dev');
+check('what is asked for is picked out', wishOf('fork this but make a better ui') === 'make a better ui' && wishOf('please clone that repo and add dark mode, a leaderboard') === 'add dark mode, a leaderboard' && wishOf('make it a game') === 'make it a game', [wishOf('fork this but make a better ui'), wishOf('please clone that repo and add dark mode, a leaderboard')].join('|'));
+check('a plain fork asks for nothing extra', ['fork this', 'fork this please', 'swarm', 'can you fork it for me?', 'fork', 'do this one', ''].every((n) => wishOf(n) === ''), JSON.stringify(['fork this', 'fork this please', 'swarm', 'can you fork it for me?', 'fork', 'do this one', ''].map(wishOf)));
 check('stop is heard', tag('@bob @swarmbot stop')?.stop === true);
 
 // the stand-in
@@ -86,7 +88,7 @@ try {
   check('old tags are left alone', (await state()).tasks.length === 0);
   const t1 = post(1, '3', '@bob @swarmbot make it louder', bob);
   check('a tag starts a swarm', await until(async () => (await state()).tasks[0]?.status === 'running'));
-  check('and is answered once, even after a refusal, with the link', await until(() => replies.length === 1) && replies[0].reply.in_reply_to_tweet_id === t1.id && replies[0].text === 'Swarm v1 has begun. Watch it live: https://swarm.test/v1', JSON.stringify(replies));
+  check('and is answered once, even after a refusal, with the link', await until(() => replies.length === 1) && replies[0].reply.in_reply_to_tweet_id === t1.id && replies[0].text === 'Swarm v1 has begun, with your request in its brief. Watch it live: https://swarm.test/v1', JSON.stringify(replies));
   const s = await state();
   check('the swarm knows its post and who asked', s.tasks[0].target === 'https://x.com/i/status/50' && s.tasks[0].summoner === '@cat');
   const shared = await fetch('http://localhost:4040/v1', { redirect: 'manual' });
@@ -97,11 +99,16 @@ try {
   post(2, '4', '@bob @swarmbot', bob);
   check('a second tag is pointed at the first', await until(() => replies.length === 2) && /Swarm v1 (is already on this|has already been here)/.test(replies[1].text) && (await state()).tasks.length === 1, JSON.stringify(replies[1]));
   post(3, '4', '@eve @swarmbot', { id: '70', author_id: '5', text: 'My neighbour is a private person' });
+  // the same post again, asking for something different
+  post(8, '7', '@bob @swarmbot fork this but add a leaderboard', bob);
+  await until(() => replies.length === 3);
+  const w = (await state()).tasks;
+  check('a different request gets its own swarm', w.length === 2 && w[1].wish === 'add a leaderboard' && replies[2]?.text.includes('/v2') && /your request/.test(replies[2].text), JSON.stringify([w.map((t) => t.wish), replies.at(-1)]));
   post(4, '4', '@swarmbot thanks!', { id: '71', author_id: '1', text: 'Swarm v1 has begun' });
   await sleep(1800);
-  check('private people and chat are left alone', (await state()).tasks.length === 1 && replies.length === 2);
+  check('private people and chat are left alone', (await state()).tasks.length === 2 && replies.length === 3);
   for (const n of [5, 6, 7]) post(n, '3', '@x @swarmbot', { id: '8' + n, author_id: '6', text: 'Project ' + n });
-  check('one person can only start two a day', await until(() => replies.length === 5) && (await state()).tasks.length === 2 && replies.filter((r) => /all your swarms/.test(r.text)).length === 2, JSON.stringify(replies.map((r) => r.text)));
+  check('one person can only start two a day', await until(() => replies.length === 6) && (await state()).tasks.length === 3 && replies.filter((r) => /all your swarms/.test(r.text)).length === 2, JSON.stringify(replies.map((r) => r.text)));
   await sleep(1200);
   check('only new tags are asked for', BigInt(sawQuery.get('since_id')) >= BigInt(inbox.at(-1)[0].id));
   check('the run finishes without a second answer', await until(async () => (await state()).tasks[0].status === 'done', 60) && replies.filter((r) => r.reply.in_reply_to_tweet_id === t1.id).length === 1);

@@ -162,6 +162,16 @@ const WEB = /^https?:\/\/(?!(?:[a-z]+\.)?(?:x|twitter)\.com\/|pic\.|t\.co\/)/i;
 const linksIn = (post) => ((post && post.entities && post.entities.urls) || []).map((u) => u.unwound_url || u.expanded_url).filter((u) => u && WEB.test(u));
 const textOf = (post) => (post && ((post.note_tweet && post.note_tweet.text) || post.text)) || '';
 
+// "fork this but make a better UI" asks for a better UI; "fork this please" asks for nothing extra.
+export function wishOf(note) {
+  const rest = String(note || '').trim()
+    .replace(/^(?:hey|hi|yo|ok|pls|please|can you|could you|go|now|and|swarm|[\s,:.!-])+/i, '')
+    .replace(/^(?:(?:fork|clone|copy|rebuild|recreate|remake|build|swarm|do|try|take)\s+(?:this|that|it|these)(?:\s+(?:repo|project|app|site|website|one|thing|page))?|fork)\b/i, '')
+    .replace(/^(?:for me|pls|please|now|thanks|but|and|then|with it|[\s,:;.!?-])+/i, '')
+    .trim();
+  return /[\p{L}\p{N}]{3}/u.test(rest) && !/^(?:thanks|thank you|please|pls|for me|now)[\s.!]*$/i.test(rest) ? rest : '';
+}
+
 // What a post that mentions the account is asking for. X copies every earlier tag into the start of
 // each reply, so somebody just chatting further down the thread mentions us without meaning to.
 export function readTag(post, parent, me) {

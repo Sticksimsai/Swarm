@@ -73,6 +73,8 @@ Set `ANTHROPIC_API_KEY`; Render generates `ADMIN_KEY`. Everything else is option
   stay in one private file on the disk and renew themselves. Older X apps can set `X_API_KEY`, `X_API_SECRET`,
   `X_ACCESS_TOKEN` and `X_ACCESS_SECRET` instead. Anyone who tags the account under a post starts a swarm on that post, and
   the account answers them once with `/v<number>`. A link in the tag itself becomes the target instead.
+  Words in the tag ("fork this but add dark mode") become the request the build has to answer, and a
+  different request about the same post gets its own swarm.
   Limits: `X_MAX_PER_DAY` (10), `X_MAX_PER_PERSON` (2). Tagging with just "stop" opts a person out.
   A second tag on the same post is pointed at the first swarm. Private people and pile-ons are screened
   out first. `X_LISTEN=0` switches it all off. `X_BEARER_TOKEN` also lets the Scout search X.

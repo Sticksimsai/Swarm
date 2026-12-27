@@ -421,7 +421,7 @@ const forkUrl = (t) => (t.fork ? `https://github.com/${t.fork}${t.forkPath ? `/t
 function heading(t) {
   view.made = t.build || '';
   $('vTitle').textContent = name(t);
-  $('vFacts').textContent = [about(t), view.live ? (t.redo ? STATUS_REDO : 'live') : STATUS[t.status], t.pages ? `${t.pages} ${t.pages === 1 ? 'page' : 'pages'} read` : '', t.lessons ? `${t.lessons} ${t.lessons === 1 ? 'lesson' : 'lessons'} learned` : '', t.repo || ''].filter(Boolean).join(', ');
+  $('vFacts').textContent = [t.wish ? `asked for: ${t.wish.length > 90 ? t.wish.slice(0, 88).trim() + '…' : t.wish}` : '', about(t), view.live ? (t.redo ? STATUS_REDO : 'live') : STATUS[t.status], t.pages ? `${t.pages} ${t.pages === 1 ? 'page' : 'pages'} read` : '', t.lessons ? `${t.lessons} ${t.lessons === 1 ? 'lesson' : 'lessons'} learned` : '', t.repo || ''].filter(Boolean).join(', ');
   $('vDossier').href = urlOf('#article-' + t.id);
   $('vDossier').hidden = t.status !== 'done';
   $('vBuild').href = urlOf('#build-' + t.id);
@@ -1129,6 +1129,7 @@ async function openReader(kind, id) {
     } else doc.innerHTML = md(x.text);
   }
   if (run) add(name(run), urlOf('#run-' + run.id));
+  if (kind !== 'find' && run && run.wish) add(`asked for: ${run.wish}`);
   if (kind !== 'find') {
     const t = await fetch('/api/tasks/' + id).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (!t) { doc.append(el('p', null, 'Could not load this one. Reload to try again.')); body.append(doc); return; }
