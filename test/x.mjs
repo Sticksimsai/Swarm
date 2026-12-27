@@ -89,8 +89,11 @@ try {
   check('and is answered once, even after a refusal, with the link', await until(() => replies.length === 1) && replies[0].reply.in_reply_to_tweet_id === t1.id && replies[0].text === 'Swarm v1 has begun. Watch it live: https://swarm.test/v1', JSON.stringify(replies));
   const s = await state();
   check('the swarm knows its post and who asked', s.tasks[0].target === 'https://x.com/i/status/50' && s.tasks[0].summoner === '@cat');
-  const go = await fetch('http://localhost:4040/v1', { redirect: 'manual' });
-  check('the short link opens that swarm', go.status === 302 && go.headers.get('location') === `/#run-${s.tasks[0].id}`);
+  const shared = await fetch('http://localhost:4040/v1', { redirect: 'manual' });
+  const html = await shared.text();
+  check('the link in the reply is the swarm itself, with its own card', shared.status === 200 && html.includes('<title>Swarm v1</title>') && html.includes('content="https://swarm.test/v1.png"') && !/bob|louder|status\/50/.test(html));
+  const pic = await fetch('http://localhost:4040/v1.png');
+  check('and the card is a picture', pic.headers.get('content-type') === 'image/png' && (await pic.arrayBuffer()).byteLength > 20000);
   post(2, '4', '@bob @swarmbot', bob);
   check('a second tag is pointed at the first', await until(() => replies.length === 2) && /Swarm v1 (is already on this|has already been here)/.test(replies[1].text) && (await state()).tasks.length === 1, JSON.stringify(replies[1]));
   post(3, '4', '@eve @swarmbot', { id: '70', author_id: '5', text: 'My neighbour is a private person' });

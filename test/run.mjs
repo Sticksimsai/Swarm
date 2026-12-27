@@ -113,21 +113,21 @@ try {
   check('every bee keeps moving', await page.evaluate((b) => S.roles.every((r, i) => Math.hypot(F.crew[r.id].x - b[i][0], F.crew[r.id].y - b[i][1]) > 1), before));
   // the same moment for everyone, and looking again does not start it over
   const other = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await other.goto(`${base}/#run-${t.id}`);
+  await other.goto(`${base}/v1`);
   await sleep(2500);
   const two = await Promise.all([page, other].map((p) => p.evaluate(() => [document.getElementById("when").textContent, addr.textContent, Math.floor(clock() / 1.9)])));
   check('two visitors see the same moment', two[0][1] === two[1][1] && two[0][2] === two[1][2] && /Recording/.test(two[0][0]), JSON.stringify(two));
   const place = (p) => p.evaluate(() => { const m = /(\d+):(\d+) of (\d+):(\d+)/.exec(document.getElementById("when").textContent).slice(1).map(Number); return { at: m[0] * 60 + m[1], of: m[2] * 60 + m[3], now: clock() }; });
   const was = await place(other);
-  await other.evaluate(() => { location.hash = ''; });
+  await other.click('#inside .bee');
   await sleep(1500);
-  await other.evaluate((id) => { location.hash = '#run-' + id; }, t.id);
+  await other.goBack();
   await sleep(1500);
   const is = await place(other);
   const gone = ((is.at - was.at) % is.of + is.of) % is.of;
   check('going back in carries on, not over', Math.abs(gone - (is.now - was.now)) <= 1.6, JSON.stringify([was, is]));
   await other.close();
-  check('click steps inside', await page.evaluate(() => view.state === 'open' && location.hash.startsWith('#run-')));
+  check('click steps inside', await page.evaluate(() => view.state === 'open' && location.pathname === '/v1' && document.title === 'Swarm v1'));
   await page.screenshot({ path: '/tmp/inside-playback.png' });
   const shape = () => page.evaluate(() => { const p = pic.getBoundingClientRect(), d = desk.getBoundingClientRect(); return { ratio: p.width / p.height, natural: pic.naturalWidth / pic.naturalHeight, inside: p.left >= d.left && p.right <= d.right && p.top >= d.top && p.bottom <= d.bottom + 1 }; });
   const fits = [];
@@ -147,7 +147,7 @@ try {
   await page.click('#vDossier');
   await sleep(700);
   await page.screenshot({ path: '/tmp/dossier.png' });
-  await page.goto(base + '/#database');
+  await page.goto(base + '/database');
   await sleep(700);
   await page.screenshot({ path: '/tmp/database.png' });
   await page.hover('#articles .item');
@@ -161,19 +161,26 @@ try {
   // build it again, from the reader
   await page.click('.redo');
   await sleep(1500);
-  check('a rebuild runs live', await page.evaluate(() => view.live && S.tasks[0].redo && location.hash.startsWith('#run-')));
+  check('a rebuild runs live', await page.evaluate(() => view.live && S.tasks[0].redo && location.pathname === '/v1'));
   await page.screenshot({ path: '/tmp/rebuild.png' });
   let again;
   for (let i = 0; i < 60; i++) { await sleep(500); again = await (await fetch(`${base}/api/tasks/${t.id}`)).json(); if (again.status === 'done' && again.recording) break; }
   check('and lands with the research kept', again.status === 'done' && again.findings.scout === t.findings.scout && again.recording.events.length > 40 && again.build, `${again.status}, ${again.recording?.events.length} events`);
-  await page.goto(base + '/#database');
+  await page.goto(base + '/database');
   await sleep(300);
-  await page.goto(base + '/#build-' + t.id);
+  await page.click('#builds .item');
+  check('a build out has its own address', await page.evaluate(() => location.pathname === '/v1/build'));
   await sleep(900);
   await page.keyboard.press('Escape');
   await sleep(200);
-  check('closing returns to the database', await page.evaluate(() => location.hash === '#database' && dossier.hidden));
-  await page.goto(base + '/#');
+  check('closing returns to the database', await page.evaluate(() => location.pathname === '/database' && dossier.hidden));
+  await page.goto(base + '/#article-' + t.id);
+  await sleep(900);
+  check('old links still work', await page.evaluate(() => location.pathname === '/v1/article' && !location.hash && !dossier.hidden));
+  await page.keyboard.press('Escape');
+  await sleep(200);
+  check('and close to their swarm', await page.evaluate(() => location.pathname === '/v1' && view.state === 'open'));
+  await page.goto(base + '/');
   await page.setViewportSize({ width: 390, height: 844 });
   await sleep(1500);
   await page.screenshot({ path: '/tmp/mobile.png' });

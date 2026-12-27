@@ -102,7 +102,7 @@ function renderTasks() {
     const li = el('li', t ? '' : 'none', t ? null : 'None yet. Summon one above and it takes the first dot.');
     if (!t) return li;
     const a = el('a');
-    a.href = '#run-' + t.id;
+    a.href = urlOf('#run-' + t.id);
     a.append(el('span', '', name(t)), el('span', '', STATUS[t.status]));
     li.append(a);
     return li;
@@ -332,7 +332,7 @@ map.addEventListener('pointermove', (e) => {
   tip.style.transform = `translate(${flip ? M.mx - tip.offsetWidth - 14 : M.mx + 14}px, ${M.my + 16}px)`;
 });
 map.addEventListener('pointerleave', () => { M.mx = M.my = -999; M.hot = null; clearTimeout(intent); $('tip').hidden = true; });
-map.addEventListener('click', (e) => { const r = map.getBoundingClientRect(); const hit = nearest(e.clientX - r.left, e.clientY - r.top); if (hit) location.hash = '#run-' + hit.id; });
+map.addEventListener('click', (e) => { const r = map.getBoundingClientRect(); const hit = nearest(e.clientX - r.left, e.clientY - r.top); if (hit) go('#run-' + hit.id); });
 
 // ---------- diving into a swarm ----------
 const inside = $('inside');
@@ -370,7 +370,7 @@ function surface() {
   setTimeout(() => { if (view.state === 'closed') { inside.hidden = true; view.id = null; } }, STILL ? 0 : 420);
 }
 inside.addEventListener('pointerleave', () => { if (view.state === 'peek') surface(); });
-inside.addEventListener('click', () => { if (view.state === 'peek') location.hash = '#run-' + view.id; });
+inside.addEventListener('click', () => { if (view.state === 'peek') go('#run-' + view.id); });
 
 async function loadView(t) {
   const token = ++view.token;
@@ -421,9 +421,9 @@ function heading(t) {
   view.made = t.build || '';
   $('vTitle').textContent = name(t);
   $('vFacts').textContent = [about(t), view.live ? (t.redo ? STATUS_REDO : 'live') : STATUS[t.status], t.pages ? `${t.pages} ${t.pages === 1 ? 'page' : 'pages'} read` : '', t.lessons ? `${t.lessons} ${t.lessons === 1 ? 'lesson' : 'lessons'} learned` : '', t.repo || ''].filter(Boolean).join(', ');
-  $('vDossier').href = '#article-' + t.id;
+  $('vDossier').href = urlOf('#article-' + t.id);
   $('vDossier').hidden = t.status !== 'done';
-  $('vBuild').href = '#build-' + t.id;
+  $('vBuild').href = urlOf('#build-' + t.id);
   $('vBuild').hidden = !t.build;
 }
 
@@ -959,7 +959,7 @@ function frame(now) {
 const D = { data: null, by: new Map(), near: new Map(), kind: 'all', hot: null };
 const KIND = { all: 'All', style: 'Style', interface: 'Interface', prompting: 'Prompting', mechanics: 'Mechanics', code: 'Code' };
 const laneOf = (id) => ({ f: 'finds', s: 'finds', a: 'articles', b: 'builds' })[id[0]];
-const hrefOf = (x) => (x.id[0] === 'a' ? '#article-' : x.id[0] === 'b' ? '#build-' : '#find-') + x.id.slice(2);
+const hrefOf = (x) => urlOf((x.id[0] === 'a' ? '#article-' : x.id[0] === 'b' ? '#build-' : '#find-') + x.id.slice(2));
 const runOf = (id) => S.tasks.find((t) => t.id === id);
 const titleOf = (x) => { if (x.title) return x.title; const t = runOf(x.taskId); return t ? (x.id[0] === 'b' ? `A version of ${about(t)}` : `What we found on ${about(t)}`) : 'Untitled'; };
 async function loadDatabase() {
@@ -1125,7 +1125,7 @@ async function openReader(kind, id) {
       doc.append(sheetBar(s), dl);
     } else doc.innerHTML = md(x.text);
   }
-  if (run) add(name(run), '#run-' + run.id);
+  if (run) add(name(run), urlOf('#run-' + run.id));
   if (kind !== 'find') {
     const t = await fetch('/api/tasks/' + id).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (!t) { doc.append(el('p', null, 'Could not load this one. Reload to try again.')); body.append(doc); return; }
@@ -1187,7 +1187,7 @@ function redoButton(meta, id) {
     b.disabled = true;
     const res = await fetch(`/api/tasks/${id}/rebuild`, { method: 'POST', headers: { 'x-admin-key': $('key').value } }).catch(() => null);
     const j = res ? await res.json().catch(() => ({})) : {};
-    if (res && res.ok) location.hash = '#run-' + id;
+    if (res && res.ok) go('#run-' + id);
     else { b.textContent = j.error || 'Could not reach the server. Try again'; b.disabled = false; }
   };
   const li = el('li');
@@ -1196,24 +1196,66 @@ function redoButton(meta, id) {
 }
 
 // ---------- where we are ----------
+// Every swarm has its own address: /v4, /v4/article and /v4/build. Inside the page a place is written
+// as #run-<id> and so on, which is also how old links looked, so those still work.
 let base = ''; // the page the reader closes back to
+let here = '';
+const PLACE = /^#(run|article|build|find|database)(?:-([a-f0-9]+))?$/;
+function urlOf(place) {
+  const [, page, id] = PLACE.exec(place) || [];
+  if (!page) return '/';
+  if (page === 'database') return '/database';
+  if (page === 'find') return '/find/' + id;
+  const t = S.tasks.find((x) => x.id === id);
+  return t ? `/v${t.seq + 1}${page === 'run' ? '' : '/' + page}` : '/' + place;
+}
+// null means it is not one of this page's places
+function placeOf(url) {
+  if (PLACE.test(url.hash)) return url.hash;
+  if (url.pathname === '/' || url.pathname === '/index.html') return '';
+  if (url.pathname === '/database') return '#database';
+  const f = /^\/find\/([a-f0-9]+)$/.exec(url.pathname);
+  if (f) return '#find-' + f[1];
+  const v = /^\/v(\d+)(?:\/(article|build))?$/.exec(url.pathname);
+  if (!v) return null;
+  const t = S.tasks.find((x) => x.seq + 1 === Number(v[1]));
+  return t ? `#${v[2] || 'run'}-${t.id}` : '';
+}
+function go(place) {
+  const url = urlOf(place);
+  if (url !== location.pathname + location.hash) history.pushState(null, '', url);
+  route();
+}
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[href]');
+  if (!a || a.target || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const url = new URL(a.href);
+  const place = url.origin === location.origin ? placeOf(url) : null;
+  if (place === null) return;
+  e.preventDefault();
+  go(place);
+});
 function route() {
-  const [, page, id] = location.hash.match(/^#(run|article|build|find|database)(?:-([a-f0-9]+))?$/) || [];
+  here = placeOf(location) || '';
+  if (PLACE.test(location.hash)) history.replaceState(null, '', urlOf(here));
+  const [, page, id] = PLACE.exec(here) || [];
   const reading = page === 'article' || page === 'build' || page === 'find';
-  if (!reading) base = page === 'run' || page === 'database' ? location.hash : '';
-  else if (!base) base = '#database';
-  $('close').href = base || '#';
+  if (!reading) base = here;
+  else if (!base) base = page === 'find' ? '#database' : '#run-' + id;
+  $('close').href = urlOf(base);
   $('dossier').hidden = !reading;
-  const under = reading ? base : location.hash;
+  const under = reading ? base : here;
   if (under === '#database') { if ($('database').hidden || !reading) showDatabase(); } else $('database').hidden = true;
   if (under.startsWith('#run-')) dive(under.slice(5), 'open'); else surface();
   if (reading) openReader(page, id);
+  const t = S.tasks.find((x) => x.id === id);
+  document.title = t ? name(t) + ({ article: ', the article', build: ', the build out' }[page] || '') : page === 'database' ? 'Swarm database' : 'Swarm';
 }
-addEventListener('hashchange', route);
+addEventListener('popstate', route);
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!$('dossier').hidden) location.hash = base;
-  else if (location.hash) location.hash = '';
+  if (!$('dossier').hidden) go(base);
+  else if (here) go('');
   else surface();
 });
 

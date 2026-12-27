@@ -9,6 +9,7 @@ import * as browsers from './browsers.js';
 import { MODEL, live, mock } from './agent.js';
 import { ROLES, agents, publicAgent, config, enqueue, rebuild, summonFromX, startQueue, runsToday } from './orchestrator.js';
 import { readBuild, dress, HEADERS } from './build.js';
+import { card } from './card.js';
 import { forkEnabled } from './github.js';
 import { startListener, xSearchEnabled, xState, xClientReady, xConnected, beginConnect, finishConnect } from './x.js';
 
@@ -23,10 +24,33 @@ app.use(express.json({ limit: '20kb' }));
 // The page names its script and styles by their contents, so a browser can never pair a new page
 // with an old cached script.
 const PUBLIC = path.join(here, '..', 'public');
-const stamp = (file) => `${file}?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, file))).digest('hex').slice(0, 10)}`;
-const page = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replace('href="/style.css"', 'href="style.css"').replace('href="style.css"', `href="${stamp('style.css')}"`).replace('src="app.js"', `src="${stamp('app.js')}"`);
+const stamp = (file) => `/${file}?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, file))).digest('hex').slice(0, 10)}`;
+const page = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replace('href="/style.css"', `href="${stamp('style.css')}"`).replace('src="/app.js"', `src="${stamp('app.js')}"`);
 const SITE = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
-app.get(['/', '/index.html'], (_req, res) => res.set('Cache-Control', 'no-cache').type('html').send(page.replaceAll('content="/og.png"', `content="${SITE}/og.png"`)));
+// What a shared link shows. It names the swarm but never says what it is looking into.
+function send(res, { title = 'Swarm', text = 'Drop a link, release the swarm. AI agents read it, find the code and build their own version while you watch.', url = '/', image = '/card.png' } = {}) {
+  const tags = [['property', 'og:site_name', 'Swarm'], ['property', 'og:type', 'website'], ['property', 'og:title', title], ['property', 'og:description', text], ['property', 'og:url', SITE + url], ['property', 'og:image', SITE + image], ['property', 'og:image:width', '1200'], ['property', 'og:image:height', '630'], ['property', 'og:image:alt', `${title}, in white dots on black with pixel bees`], ['name', 'description', text], ['name', 'twitter:card', 'summary_large_image'], ['name', 'twitter:title', title], ['name', 'twitter:description', text], ['name', 'twitter:image', SITE + image]];
+  const head = `<title>${title}</title>\n<link rel="canonical" href="${SITE + url}">\n${tags.map(([k, n, v]) => `<meta ${k}="${n}" content="${v}">`).join('\n')}`;
+  res.set('Cache-Control', 'no-cache').type('html').send(page.replace('<title>Swarm</title><!--share-->', () => head));
+}
+app.get(['/', '/index.html'], (_req, res) => send(res));
+app.get('/database', (_req, res) => send(res, { title: 'Swarm database', url: '/database' }));
+app.get(/^\/find\/([a-f0-9]+)$/, (req, res) => send(res, { title: 'Swarm database', url: req.path }));
+const swarmBy = (n) => db.tasks.find((t) => t.seq + 1 === Number(n));
+app.get(/^\/v(\d{1,6})(?:\/(article|build))?$/, (req, res) => {
+  const t = swarmBy(req.params[0]);
+  if (!t) return res.redirect(302, '/');
+  const v = t.seq + 1, part = req.params[1];
+  send(res, {
+    title: `Swarm v${v}` + (part === 'build' ? ', the build out' : part === 'article' ? ', the article' : ''),
+    text: t.status === 'done' ? 'This swarm has landed. Watch what it did, read what it found and try what it built.' : 'Watch the agents work: every page they open, what they read and what they build.',
+    url: `/v${v}${part ? '/' + part : ''}`,
+    image: `/v${v}.png`,
+  });
+});
+const picture = (res, n) => res.set('Cache-Control', 'public, max-age=86400').type('png').send(card(n));
+app.get('/card.png', (_req, res) => picture(res, 0));
+app.get(/^\/v(\d{1,6})\.png$/, (req, res) => (swarmBy(req.params[0]) ? picture(res, Number(req.params[0])) : res.status(404).end()));
 
 app.use(express.static(PUBLIC, { maxAge: 0, setHeaders: (res, file) => { if (file.endsWith('.woff2')) res.set({ 'Cache-Control': 'public, max-age=31536000', 'Access-Control-Allow-Origin': '*' }); } }));
 
@@ -63,12 +87,6 @@ app.get('/x/callback', async (req, res) => {
     console.error('[x] connect:', e.message);
     xPage(req, res, e.message, 502);
   }
-});
-
-// Short links for posts: /v4 opens Swarm v4.
-app.get(/^\/v(\d{1,6})$/, (req, res) => {
-  const t = db.tasks.find((x) => x.seq + 1 === Number(req.params[0]));
-  res.redirect(302, t ? `/#run-${t.id}` : '/');
 });
 
 app.get('/healthz', (_req, res) => res.json({ ok: true }));

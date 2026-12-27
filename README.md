@@ -34,7 +34,7 @@ and adds what it learned, so later runs start with more.
 - **Build outs**: single pages the Builder writes (model set by `BUILD_MODEL`), with a "Build it again" button in the reader for whoever holds the summon key. Served at `/builds/<run>` in a sealed sandbox with
   no network access.
 
-The bee is `public/bee.svg`, traced from the original artwork; `icon.png` and `og.png` are made from it.
+The bee is `public/bee.svg`, traced from the original artwork; `icon.png` is made from it. Each swarm has its own page at `/v<number>` and its own preview picture at `/v<number>.png`, drawn by `server/card.js`.
 
 ## How it learns
 
