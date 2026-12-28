@@ -23,6 +23,10 @@ check('a twist is kept', tag('@bob @swarmbot swarm, make it a game')?.note === '
 check('chat below our reply does not', tag('@swarmbot cool!', { id: '51', author_id: '1', text: 'Swarm v1 has begun' }) === null);
 check('chat below a summon does not', tag('@ann @swarmbot what is this', { id: '52', author_id: '4', text: '@bob @swarmbot' }) === null);
 check('a fresh tag further down does', !!tag('@ann hey @swarmbot look', { id: '52', author_id: '4', text: '@bob @swarmbot' }));
+const mine = { id: '51', author_id: '1', text: 'We are live' };
+check('a request typed under our own post counts', tag('@swarmbot @swarmbot build a better chart site', mine)?.own === true && tag('@swarmbot @swarmbot build a better chart site', mine).target === 'https://x.com/i/status/60');
+check('so does one on its own', tag('@swarmbot build a better chart site', null)?.own === true);
+check('but not chat, or a bare tag', !tag('@swarmbot build a better chart site', mine) && !tag('@swarmbot @swarmbot', mine) && !tag('@swarmbot', null) && !tag('@swarmbot swarm is great', mine));
 check('its own posts do not', readTag({ id: '61', author_id: '1', text: '@swarmbot' }, bob, me) === null);
 check('a link in the tag wins', tag('@bob @swarmbot https://t.co/a', bob, { entities: { urls: [{ expanded_url: 'https://acme.dev' }] } })?.target === 'https://acme.dev');
 check('what is asked for is picked out', wishOf('fork this but make a better ui') === 'make a better ui' && wishOf('please clone that repo and add dark mode, a leaderboard') === 'add dark mode, a leaderboard' && wishOf('make it a game') === 'make it a game', [wishOf('fork this but make a better ui'), wishOf('please clone that repo and add dark mode, a leaderboard')].join('|'));
@@ -41,7 +45,7 @@ check('stop is heard', tag('@bob @swarmbot stop')?.stop === true);
 // the stand-in
 const sf = (n) => String(((BigInt(Date.now()) - 1288834974657n) << 22n) + BigInt(n));
 const inbox = [], replies = [];
-let refuse = 1, sawQuery = null;
+let refuse = 1, lost = 1, sawQuery = null;
 const post = (n, author, text, parent) => { const p = { id: sf(n + 4194304 * 5), author_id: author, text, created_at: new Date().toISOString(), referenced_tweets: [{ type: 'replied_to', id: parent.id }] }; inbox.push([p, parent]); return p; };
 // single-use refresh tokens and codes, like the real thing
 let access = null, renew = null, challenge = null, renewals = 0;
@@ -68,10 +72,11 @@ const fake = http.createServer(async (q, r) => {
     return send(200, { data: fresh.map((f) => f[0]), includes: { tweets: fresh.map((f) => f[1]), users: [{ id: '3', username: 'cat' }, { id: '4', username: 'dan' }] }, meta: { result_count: fresh.length } });
   }
   if (u.pathname === '/2/tweets' && q.method === 'POST') { if (refuse-- > 0) return send(503, { title: 'Busy' }); replies.push(JSON.parse(body)); return send(201, { data: { id: '9' } }); }
+  if (u.pathname === '/2/tweets/777777') { if (lost-- > 0) return send(503, { title: 'Busy' }); return send(200, { data: { id: '777777', author_id: '9', text: '@swarmbot @swarmbot build a better chart site', created_at: new Date().toISOString(), referenced_tweets: [{ type: 'replied_to', id: '51' }] }, includes: { tweets: [mine], users: [{ id: '9', username: 'fay' }] } }); }
   send(404, {});
 }).listen(4041);
 inbox.push([{ id: '100', author_id: '3', text: '@bob @swarmbot', created_at: new Date().toISOString(), referenced_tweets: [{ type: 'replied_to', id: '50' }] }, bob]); // from before it was switched on
-const env = { ...process.env, PORT: '4040', DATA_DIR: '/tmp/swarm-x-data', SWARM_MOCK: '1', ALLOW_LOCAL: '1', BROWSERS: '1', ADMIN_KEY: 'k', PUBLIC_URL: 'https://swarm.test', X_API_BASE: 'http://localhost:4041', X_POLL_SECONDS: '0.4', X_CLIENT_ID: 'cid', X_CLIENT_SECRET: 'shh', CHROME_PATH: process.env.CHROME_PATH || '/usr/bin/google-chrome' };
+const env = { ...process.env, PORT: '4040', DATA_DIR: '/tmp/swarm-x-data', SWARM_MOCK: '1', ALLOW_LOCAL: '1', BROWSERS: '1', ADMIN_KEY: 'k', PUBLIC_URL: 'https://swarm.test', X_API_BASE: 'http://localhost:4041', X_POLL_SECONDS: '0.4', X_CLIENT_ID: 'cid', X_RETRY: process.env.RETRY_TEST ? '777777' : '', X_CLIENT_SECRET: 'shh', CHROME_PATH: process.env.CHROME_PATH || '/usr/bin/google-chrome' };
 fs.rmSync(env.DATA_DIR, { recursive: true, force: true });
 const server = spawn('node', ['server/index.js'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
 const state = async () => (await fetch('http://localhost:4040/api/state')).json();
@@ -93,6 +98,13 @@ try {
   check('and only once', (await back(to.searchParams.get('state'), 'good', cookie)).status === 502);
   check('tokens are private on disk', (fs.statSync(env.DATA_DIR + '/x-auth.json').mode & 0o777) === 0o600);
   check('the account is recognised', await until(async () => (await state()).config.xHandle === 'swarmbot', 25));
+  if (process.env.RETRY_TEST) {
+    check('a tag named for a second look is taken and answered once', await until(() => replies.length === 1) && replies[0].reply.in_reply_to_tweet_id === '777777' && /v1/.test(replies[0].text) && (await state()).tasks[0].summoner === '@fay', JSON.stringify(replies));
+    await sleep(2500);
+    check('and only once', replies.length === 1 && (await state()).tasks.length === 1);
+    console.log(replies[0].text);
+    server.kill('SIGTERM'); fake.close(); await sleep(400); process.exit(fail ? 1 : 0);
+  }
   await sleep(900);
   check('old tags are left alone', (await state()).tasks.length === 0);
   const t1 = post(1, '3', '@bob @swarmbot make it louder', bob);
@@ -117,7 +129,7 @@ try {
   await sleep(1800);
   check('private people and chat are left alone', (await state()).tasks.length === 2 && replies.length === 3);
   for (const n of [5, 6, 7]) post(n, '3', '@x @swarmbot', { id: '8' + n, author_id: '6', text: 'Project ' + n });
-  check('one person can only start two a day', await until(() => replies.length === 6) && (await state()).tasks.length === 3 && replies.filter((r) => /all your swarms/.test(r.text)).length === 2, JSON.stringify(replies.map((r) => r.text)));
+  check('one person can only start two a day', await until(async () => replies.length === 6 && (await state()).tasks.length === 3) && replies.filter((r) => /all your swarms/.test(r.text)).length === 2, JSON.stringify(replies.map((r) => r.text)));
   await sleep(1200);
   check('only new tags are asked for', BigInt(sawQuery.get('since_id')) >= BigInt(inbox.at(-1)[0].id));
   check('the run finishes without a second answer', await until(async () => (await state()).tasks[0].status === 'done', 60) && replies.filter((r) => r.reply.in_reply_to_tweet_id === t1.id).length === 1);

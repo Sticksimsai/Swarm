@@ -31,14 +31,15 @@ export const wantsFork = (note) => /\b(fork|clone)\b/i.test(note || '') && !/\b(
 const pick = (seed, list) => list[Number(BigInt(String(seed).replace(/\D/g, '') || 0) % 9973n) % list.length];
 
 // repo: what GitHub said about a repository linked in the post, or null when none was found yet
-export function opening({ seed, v, link, ahead = 0, note = '', wish = '', repo = null, canFork = false }) {
+export function opening({ seed, v, link, ahead = 0, note = '', wish = '', repo = null, canFork = false, own = false }) {
   const name = `Swarm v${v}`, wants = themes(wish);
   // a dotted name such as next.js would turn into a web link on X
   const called = repo && /^[A-Za-z0-9_-]{2,24}$/.test(repo.full_name.split('/')[1]) ? repo.full_name.split('/')[1] : 'this repo';
-  const extra = !wish ? '' : wants.length ? ` On the list: ${join(wants)}.` : ' Your request is on the list.';
+  const extra = !wish || (own && !wants.length) ? '' : wants.length ? ` On the list: ${join(wants)}.` : ' Your request is on the list.';
   const fork = canFork && wantsFork(note);
   let what;
-  if (fork && repo && repo.open) what = ahead ? `${name} will fork ${called}.` : pick(seed, [`Forking ${called} now. ${name} is on it.`, `${name} is in. Forking ${called} right now.`, `Say less. ${name} is forking ${called}.`, `The bees are out. ${name} is forking ${called}.`]);
+  if (own) what = ahead ? `${name} will research this and build it.` : pick(seed, [`On it. ${name} is researching this now, then building it.`, `The bees are out. ${name} is on the research, then the build.`, `Say less. ${name} is digging in and building this.`]);
+  else if (fork && repo && repo.open) what = ahead ? `${name} will fork ${called}.` : pick(seed, [`Forking ${called} now. ${name} is on it.`, `${name} is in. Forking ${called} right now.`, `Say less. ${name} is forking ${called}.`, `The bees are out. ${name} is forking ${called}.`]);
   else if (fork && repo) what = `No open licence on ${called}, so it can't be forked. ${name} ${ahead ? 'will build' : 'is building'} its own version instead.`;
   else if (fork) what = ahead ? `${name} will track down the code and fork it if the licence allows.` : pick(seed, [`On it. ${name} is tracking down the code to fork.`, `The bees are out. ${name} is hunting for the repo to fork.`, `${name} is in, looking for the code to fork.`]);
   else what = ahead ? `${name} will take this apart and build its own version.` : pick(seed, [`The bees are out. ${name} is taking this apart to build its own version.`, `On it. ${name} is digging in, then building its own version.`, `${name} just landed on this. Research first, then its own version.`, `Swarming. ${name} is pulling this apart and building its own.`]);

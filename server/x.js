@@ -182,11 +182,18 @@ export function readTag(post, parent, me) {
   const plain = words.replace(/@\w+/g, '').replace(/https?:\/\/\S+/g, '').trim();
   if (/^(?:stop|opt out|unsubscribe)[.!]?$/i.test(plain)) return { stop: true };
   const inherited = !!parent && (parent.author_id === me.id || ours.test(textOf(parent)));
-  if (inherited && !ours.test(words) && !/\bswarm\b/i.test(plain)) return null;
+  // X puts one copy there by itself, so a second one was typed by the person
+  const lead = (text.match(/^(?:\s*@\w+)+/) || [''])[0];
+  const named = ours.test(words) || (lead.match(new RegExp(ours.source, 'gi')) || []).length > 1;
+  if (inherited && !named && !/\bswarm\b/i.test(plain)) return null;
   const note = plain.replace(/^\s*swarm\b[\s,:.!-]*/i, '').trim();
   const own = linksIn(post);
   if (own.length) return { target: own[0], context: textOf(parent) ? `Post it was shared under: "${textOf(parent)}"` : '', note };
-  if (!parent || parent.author_id === me.id) return null; // nothing to look at
+  if (!parent || parent.author_id === me.id) {
+    // no post to look at, so the request has to say what to make: "@us build a better X"
+    if (!wishOf(note) || (parent && !named) || (!parent && (post.referenced_tweets || post.referenced_posts || []).length)) return null;
+    return { target: `https://x.com/i/status/${post.id}`, context: 'There is no product post to look at. The target is only the tag itself, and THE REQUEST below is the whole job: work out which product or idea it names, research that, and build what it asks for.', note, own: true };
+  }
   const links = linksIn(parent);
   return { target: `https://x.com/i/status/${parent.id}`, context: `Post being looked at: "${textOf(parent)}"${links.length ? `\nLinks in that post: ${links.join(', ')}` : ''}`, note };
 }
@@ -252,22 +259,57 @@ export async function startListener(onSummon) {
     }
     posts.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
     for (const post of posts) {
+      await take(post, parents, users);
+      db.meta.xSince = newer(post.id, db.meta.xSince);
+      save();
+    }
+  };
+  const take = async (post, parents, users) => {
       const ref = (post.referenced_tweets || post.referenced_posts || []).find((x) => x.type === 'replied_to' || x.type === 'quoted');
       const parent = ref ? parents.get(ref.id) || null : null;
       const tag = readTag(post, parent, me);
       if (tag && tag.stop) { if (!db.meta.xStopped.includes(post.author_id)) db.meta.xStopped.push(post.author_id); }
       else if (tag && !db.meta.xStopped.includes(post.author_id) && Date.now() - Date.parse(post.created_at || new Date()) < 24 * 3600_000) {
         const who = users.get(post.author_id);
-        try { await onSummon({ ...tag, tweetId: post.id, authorId: post.author_id, summoner: who ? '@' + who : null }); } catch (e) { console.error('[x] summon dropped:', e.message); }
+        try { await onSummon({ ...tag, tweetId: post.id, authorId: post.author_id, summoner: who ? '@' + who : null }); } catch (e) {
+          // out of credit, or a hiccup: keep the tag and try again later rather than lose it
+          console.error('[x] summon put off:', e.message);
+          if (!db.meta.xHeld.includes(post.id)) db.meta.xHeld.push(post.id);
+          return false;
+        }
       }
-      db.meta.xSince = newer(post.id, db.meta.xSince);
+      return true;
+  };
+  // tags to go back to: ones put off above, and any named in X_RETRY, once each
+  db.meta.xHeld ||= [];
+  db.meta.xRetried ||= [];
+  for (const id of (process.env.X_RETRY || '').split(/[\s,]+/).filter((x) => /^\d{5,25}$/.test(x))) {
+    if (!db.meta.xRetried.includes(id)) { db.meta.xRetried.push(id); db.meta.xHeld.push(id); }
+  }
+  let heldAt = 0;
+  const lookBack = async () => {
+    if (!db.meta.xHeld.length || Date.now() < heldAt) return;
+    heldAt = Date.now() + (process.env.X_API_BASE ? 1000 : 5 * 60_000);
+    for (const id of [...db.meta.xHeld]) {
+      let done = true;
+      try {
+        const r = await call('GET', `/tweets/${id}`, fields({}));
+        const inc = r.includes || {};
+        if (r.data) done = await take(r.data, new Map((inc.tweets || inc.posts || []).map((p) => [p.id, p])), new Map((inc.users || []).map((u) => [u.id, u.username])));
+      } catch (e) {
+        console.error('[x] could not go back to a tag:', e.message);
+        done = e.status === 404 || e.status === 403;
+      }
+      if (done) db.meta.xHeld = db.meta.xHeld.filter((x) => x !== id);
       save();
+      if (!done) break;
     }
   };
   const tick = async () => {
     try {
       if (xConnected() && Date.now() >= resumeAt) {
         await look();
+        await lookBack();
         await sendReplies();
         xState.problem = null;
       }

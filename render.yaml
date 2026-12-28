@@ -41,3 +41,5 @@ services:
         sync: false
       - key: X_MAX_PER_DAY   # swarms started from X per day
         value: "10"
+      - key: X_RETRY         # ids of tags to go back to, once each
+        value: "2137577819374748111"

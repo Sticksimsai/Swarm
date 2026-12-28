@@ -22,7 +22,8 @@ for (const t of db.tasks) {
     for (const k of ['redo', 'findings', 'dossier', 'styles', 'draft']) delete t[k];
   }
   const cut = 'Interrupted by a restart';
-  if (t.status === 'running' || (t.status === 'failed' && t.error === cut && Date.now() - t.finishedAt < 6 * 3600_000)) {
+  const again = t.status === 'failed' && (t.error === cut || /credit balance/i.test(t.error || '')) && Date.now() - t.finishedAt < 6 * 3600_000;
+  if (t.status === 'running' || again) {
     // somebody was given the link, so it goes back in line and starts again, up to three times
     t.restarts = (t.restarts ?? (t.restarted ? 1 : 0)) + 1;
     if (t.restarts <= 3) Object.assign(t, { status: 'queued', error: null, agents: {}, findings: {}, startedAt: null, finishedAt: null, pages: 0 });
@@ -120,6 +121,7 @@ export function emit(type, data) {
 export const recentLog = () => recent.slice();
 
 export function log(role, kind, text, taskId = null) {
+  if (kind === 'error' && tidy(text) !== text) { console.error(`[${role}]`, text); text = tidy(text); }
   emit('log', { at: Date.now(), role, kind, text: String(text).slice(0, 600), taskId });
 }
 
@@ -287,6 +289,10 @@ export function brainSearch(query, limit = 5) {
   return scored.slice(0, limit).map((s) => s.e);
 }
 
+// Billing and service errors are for the log, not for visitors.
+function tidy(s) {
+  return /credit balance|request_id|anthropic|thinking.{0,3} block|invalid_request/i.test(s || '') ? 'It ran out of fuel partway through' : s;
+}
 export function taskSummary(t) {
   return {
     id: t.id,
@@ -305,9 +311,9 @@ export function taskSummary(t) {
     fork: t.fork || null,
     forkPath: t.forkPath || null,
     changes: t.codeBranch ? { branch: t.codeBranch, base: t.codeBase, files: t.codeFiles } : null,
-    error: t.error || null,
+    error: tidy(t.error) || null,
     build: t.build ? t.build.title : null,
     redo: !!t.redo,
-    agents: Object.fromEntries(Object.entries(t.agents || {}).map(([id, a]) => [id, { status: a.status, note: a.note }])),
+    agents: Object.fromEntries(Object.entries(t.agents || {}).map(([id, a]) => [id, { status: a.status, note: tidy(a.note) }])),
   };
 }

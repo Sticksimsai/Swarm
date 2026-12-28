@@ -472,7 +472,7 @@ async function linkedRepo(text) {
   const info = await github.repoInfo(name).catch(() => null);
   return info && { full_name: info.full_name, open: info.open_licence };
 }
-export async function summonFromX({ target, context, note, summoner, authorId, tweetId }) {
+export async function summonFromX({ target, context, note, summoner, authorId, tweetId, own }) {
   if (db.tasks.some((t) => t.tweetId === tweetId)) return;
   // one swarm per thing: a second tag that asks for nothing new gets pointed at the first
   // a different request about the same thing deserves its own swarm
@@ -493,7 +493,7 @@ export async function summonFromX({ target, context, note, summoner, authorId, t
   if (!task) return;
   mine.started++;
   person.started++;
-  answer(opening({ seed: tweetId, v: task.seq + 1, link: linkTo(task), ahead, note, wish, repo, canFork: github.forkEnabled }));
+  answer(opening({ seed: tweetId, v: task.seq + 1, link: linkTo(task), ahead, note, wish, repo, canFork: github.forkEnabled, own }));
 }
 
 // ---- queue ----
