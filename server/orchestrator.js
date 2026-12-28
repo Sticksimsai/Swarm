@@ -417,9 +417,17 @@ async function runTask(task) {
   task.startedAt = Date.now();
   task.agents = {};
   task.findings = {};
-  task.tokens = 0;
-  task.pages = 0;
-  task.lessons = 0;
+  const kept = task.kept || {};
+  delete task.kept;
+  if (!Object.keys(kept).length) Object.assign(task, { tokens: 0, pages: 0, lessons: 0 });
+  // research that was done before a restart is used again
+  const research = async (id) => {
+    if (!kept[id]) return runRole(task, id);
+    task.findings[id] = kept[id];
+    setAgent(task, id, { status: 'done', action: '' });
+    mark(task, id, 'done');
+    return { report: kept[id], repo: id === 'hunter' ? task.found || task.repo : null };
+  };
   fs.mkdirSync(runDir(task.id), { recursive: true });
   recs.set(task.id, { task, t0: Date.now(), events: [], shots: 0, first: 0, url: {}, taken: {} });
   for (const r of ROLES) setAgent(task, r.id, { status: 'waiting', action: '', tokens: 0, context: 0, tools: 0 });
@@ -427,8 +435,11 @@ async function runTask(task) {
   log('system', 'info', `Swarm summoned on ${task.target}${task.summoner ? ` by ${task.summoner}` : ''}`, task.id);
 
   // Phase 1: three agents fan out at once, each with its own browser.
-  const [scout, hunter, mapper] = await Promise.all([runRole(task, 'scout'), runRole(task, 'hunter'), runRole(task, 'mapper')]);
+  const [scout, hunter, mapper] = await Promise.all(['scout', 'hunter', 'mapper'].map(research));
   if (!scout && !hunter && !mapper) throw new Error(`All research agents failed (${task.agents.scout.note})`);
+
+  if (Object.keys(kept).length) log('system', 'info', `Carrying on after a restart, with the work of ${Object.keys(kept).length} agents kept`, task.id);
+  task.found = (hunter && hunter.repo) || null;
 
   // Confirm the repo with GitHub rather than trusting the agent's word.
   const candidate = github.cleanRepo(hunter && hunter.repo) || (/github\.com\//i.test(task.target) ? github.cleanRepo(task.target) : null);
@@ -445,7 +456,7 @@ async function runTask(task) {
   }
 
   // Phase 2: read the code.
-  if (task.repo) await runRole(task, 'reader');
+  if (task.repo) await research('reader');
   else skip(task, 'reader', 'No public repository found');
 
   // Phase 3: fork. Plain code, no model: only open-licensed repos, only when switched on.
@@ -492,7 +503,7 @@ export async function summonFromX({ target, context, note, summoner, authorId, t
   if (!vip && (mine.started >= X_PER_DAY || startedToday() >= DAILY_CAP)) return answer(full());
   const repo = wantsFork(note) ? await linkedRepo(`${target}\n${context}`) : null;
   // nobody waits while a place is free
-  const ahead = Math.max(0, db.tasks.filter((t) => t.status === 'queued').length + running.size + 1 - AT_ONCE);
+  const ahead = Math.max(0, db.tasks.filter((t) => t.status === 'queued' && (!vip || t.vip)).length + running.size + 1 - AT_ONCE);
   const task = enqueue({ source: 'x', target, context, note, summoner, tweetId, vip });
   if (!task) return;
   if (!vip) mine.started++; // their swarms never use up anyone else's places
@@ -545,7 +556,8 @@ export function enqueue({ source, target, model, context = '', note = '', summon
 export function kick() {
   while (modelReady && running.size < AT_ONCE) {
     const room = roomToday();
-    const task = db.tasks.find((t) => t.status === 'queued' && !running.has(t) && (room || t.vip));
+    const next = db.tasks.filter((t) => t.status === 'queued' && !running.has(t) && (room || t.vip));
+    const task = next.find((t) => t.vip) || next[0]; // unlimited accounts go to the front
     if (!task) return;
     running.add(task);
     fly(task).catch((e) => console.error('[queue]', e.message));

@@ -132,6 +132,7 @@ try {
   check('one person can only start two a day', await until(async () => replies.length === 6 && (await state()).tasks.length === 3) && replies.filter((r) => /all your swarms/.test(r.text)).length === 2, JSON.stringify(replies.map((r) => r.text)));
   for (const n of [9, 10, 11, 12]) post(n, '8', '@x @swarmbot', { id: '9' + n, author_id: '6', text: 'Project ' + n });
   check('an unlimited account is never turned away', await until(async () => (await state()).tasks.length === 7) && replies.slice(6).length === 4 && replies.slice(6).every((r) => /Swarm v\d/.test(r.text)), JSON.stringify(replies.slice(6).map((r) => r.text)));
+  check('and goes ahead of the others in line', /number 2 in line|next in line/.test(replies[6].text), replies[6].text);
   post(13, '9', '@x @swarmbot', { id: '500', author_id: '6', text: 'Another project' });
   check('while everyone else still has the daily limit', await until(() => replies.length === 11) && /hive is full/.test(replies[10].text), JSON.stringify(replies.slice(9)));
   await sleep(1200);

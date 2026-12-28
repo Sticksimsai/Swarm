@@ -59,12 +59,15 @@ try {
   // a restart in the middle: the swarm goes again rather than failing the person who was given the link
   await summon(5);
   await until(async () => (await state()).tasks[4]?.status === 'running', 5);
-  await sleep(1500);
+  await until(async () => ['scout', 'hunter', 'mapper'].every(((a) => (r) => a[r]?.status === 'done')((await state()).tasks[4].agents)), 60);
+  await sleep(700);
   server.kill('SIGTERM');
   await sleep(3000);
   server = boot();
   await until(async () => (await fetch(site + '/healthz')).ok, 40);
   check('a restart starts it over', await until(async () => { s = await state(); return s.tasks[4].status === 'done'; }, 90) && s.tasks[4].seq === 4, JSON.stringify(s.tasks[4]?.status));
+  const log5 = (await state()).log.filter((l) => l.taskId === s.tasks[4].id);
+  check('and keeps the research it had finished', log5.some((l) => /with the work of [34] agents kept/.test(l.text)) && !log5.some((l) => ['scout', 'hunter', 'mapper'].includes(l.role) && l.kind === 'tool') && s.tasks[4].pages > 0, JSON.stringify(log5.map((l) => l.role + ' ' + l.text).slice(0, 6)));
   check('no page errors', errors.length === 0, errors.join());
   check('nothing thrown in the server', !/queue\]|TypeError|ReferenceError/.test(err), err.slice(0, 400));
 } catch (e) { console.log('FAIL exception', e.stack); fail++; } finally { if (browser) await browser.close(); server.kill('SIGTERM'); web.close(); await sleep(2500); }

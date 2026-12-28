@@ -24,9 +24,12 @@ for (const t of db.tasks) {
   const cut = 'Interrupted by a restart';
   const again = t.status === 'failed' && (t.error === cut || /credit balance/i.test(t.error || '')) && Date.now() - t.finishedAt < 6 * 3600_000;
   if (t.status === 'running' || again) {
-    // somebody was given the link, so it goes back in line and starts again, up to six times
+    // somebody was given the link, so it goes back in line and carries on, up to six times
     t.restarts = (t.restarts ?? (t.restarted ? 1 : 0)) + 1;
-    if (t.restarts <= 6) Object.assign(t, { status: 'queued', error: null, agents: {}, findings: {}, startedAt: null, finishedAt: null, pages: 0 });
+    // finished research is kept, so only the part that was cut off is done again
+    const kept = {};
+    for (const r of ['scout', 'hunter', 'mapper', 'reader']) if (((t.agents || {})[r] || {}).status === 'done' && (t.findings || {})[r]) kept[r] = t.findings[r];
+    if (t.restarts <= 6) Object.assign(t, { status: 'queued', error: null, agents: {}, findings: {}, startedAt: null, finishedAt: null, ...(Object.keys(kept).length ? { kept } : { pages: 0 }) });
     else if (t.status === 'running') Object.assign(t, { status: 'failed', error: 'Interrupted by a restart', finishedAt: Date.now() });
   }
 }
