@@ -31,6 +31,8 @@ services:
         value: "0"
       - key: GITHUB_TOKEN
         sync: false
+      - key: HIDDEN_SWARMS   # numbers taken off the site, such as "2,7"
+        value: "2"
       - key: FORK_ENABLED    # starts once GITHUB_TOKEN is set
         value: "1"
       - key: X_CLIENT_ID     # these two, then /x/connect, switch on tagging and replies on X

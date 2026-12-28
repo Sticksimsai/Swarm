@@ -95,6 +95,8 @@ ul, ol, dl, dd, p { margin: 0; padding: 0; list-style: none; }
 .strip p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #vTitle { font: 600 18px var(--sans); letter-spacing: -0.01em; flex: none; }
 #vFacts { color: var(--g1); flex: 1 1 0; }
+#vFacts a { color: var(--w); text-underline-offset: 3px; }
+#vFacts a:hover { background: var(--w); color: var(--k); }
 .act { flex: none; color: var(--w); font: 500 12.5px var(--mono); border: 1px solid var(--g2); padding: 6px 13px; text-decoration: none; }
 .act:hover { background: var(--w); color: var(--k); border-color: var(--w); }
 /* the browser: a whole window at the page's own proportions, sized to fit by script */
@@ -274,7 +276,7 @@ details .doc { font-size: 15px; padding: 6px 0 16px; }
   .inside { overflow-y: auto; }
   .strip { flex-wrap: wrap; height: auto; padding: 0 12px 10px 0; gap: 8px 12px; }
   .strip .bee { height: 50px; }
-  #vFacts { display: none; }
+  #vFacts { flex: 1 0 100%; padding-left: 12px; line-height: 28px; }
   .act { padding: 9px 11px; margin-left: 12px; }
   .act ~ .act { margin-left: 12px; }
   .strip { column-gap: 0; }

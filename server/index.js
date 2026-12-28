@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { db, bus, recentLog, taskSummary, loadRun, runDir, lessonCount, publicStats, database, KINDS } from './store.js';
+import { db, bus, recentLog, taskSummary, loadRun, runDir, lessonCount, styleCount, isShown, idShown, publicStats, database, KINDS } from './store.js';
 import { slots, startBrowsers, stopBrowsers, browserError } from './browsers.js';
 import * as browsers from './browsers.js';
 import { MODEL, live, mock } from './agent.js';
@@ -37,7 +37,7 @@ app.get(['/', '/index.html'], (_req, res) => send(res));
 app.get('/database', (_req, res) => send(res, { title: 'Swarm database', url: '/database' }));
 app.get('/summon', (_req, res) => { res.set('X-Robots-Tag', 'noindex'); send(res); });
 app.get(/^\/find\/([a-f0-9]+)$/, (req, res) => send(res, { title: 'Swarm database', url: req.path }));
-const swarmBy = (n) => db.tasks.find((t) => t.seq + 1 === Number(n));
+const swarmBy = (n) => db.tasks.find((t) => t.seq + 1 === Number(n) && isShown(t));
 app.get(/^\/v(\d{1,6})(?:\/(article|build))?$/, (req, res) => {
   const t = swarmBy(req.params[0]);
   if (!t) return res.redirect(302, '/');
@@ -111,18 +111,18 @@ function snapshot() {
     roles: ROLES.map((r) => ({ id: r.id, name: r.name, job: r.job })),
     crews: publicCrews(),
     slots: slots.map((s) => s.meta()),
-    tasks: db.tasks.map(taskSummary),
+    tasks: db.tasks.filter(isShown).map(taskSummary),
     stats: publicStats(),
     brainCount: lessonCount(),
-    styleCount: db.styles.length,
-    log: recentLog(),
+    styleCount: styleCount(),
+    log: recentLog().filter((l) => idShown(l.taskId)),
   };
 }
 
 app.get('/api/state', (_req, res) => res.json(snapshot()));
 
 app.get('/api/tasks/:id', (req, res) => {
-  const t = db.tasks.find((x) => x.id === req.params.id);
+  const t = db.tasks.find((x) => x.id === req.params.id && isShown(x));
   if (!t) return res.status(404).json({ error: 'Not found' });
   const detail = t.findings ? { findings: t.findings, dossier: t.dossier || null, styles: t.styles || [], recording: null } : loadRun(t.id);
   for (const e of (detail.recording && detail.recording.events) || []) if (e[1] === 'agent') { delete e[2].tokens; delete e[2].context; }
@@ -131,7 +131,7 @@ app.get('/api/tasks/:id', (req, res) => {
 
 // Pictures from a run's recording.
 app.get('/runs/:id/:shot.jpg', (req, res) => {
-  if (!/^[a-f0-9]+$/.test(req.params.id) || !/^\d+$/.test(req.params.shot)) return res.status(404).end();
+  if (!/^[a-f0-9]+$/.test(req.params.id) || !idShown(req.params.id) || !/^\d+$/.test(req.params.shot)) return res.status(404).end();
   res.sendFile(`${req.params.shot}.jpg`, { root: path.resolve(runDir(req.params.id)), maxAge: '1y', immutable: true }, (e) => e && !res.headersSent && res.status(404).end());
 });
 
@@ -141,7 +141,7 @@ app.get('/api/database', (_req, res) => res.json({ kinds: KINDS, ...database() }
 
 // Build outs are pages a model wrote, so each is served sealed: its own origin, no network.
 app.get('/builds/:id', (req, res) => {
-  if (!/^[a-f0-9]+$/.test(req.params.id)) return res.status(404).end();
+  if (!/^[a-f0-9]+$/.test(req.params.id) || !idShown(req.params.id)) return res.status(404).end();
   res.set({
     ...HEADERS,
     'X-Robots-Tag': 'noindex',

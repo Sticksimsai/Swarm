@@ -183,6 +183,7 @@ try {
   await page.keyboard.press('Escape');
   await sleep(200);
   check('and close to their swarm', await page.evaluate(() => location.pathname === '/v1' && view.state === 'open'));
+  check('a swarm links to what it was sent to', await page.evaluate(() => { const a = document.querySelector('#vFacts a'); return a && a.href === 'http://localhost:4010/' && a.target === '_blank'; }));
   await page.goto(base + '/');
   await page.setViewportSize({ width: 390, height: 844 });
   await sleep(1500);

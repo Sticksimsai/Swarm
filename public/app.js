@@ -16,6 +16,9 @@ const S = { config: {}, roles: [], crews: {}, slots: [], tasks: [], stats: {}, b
 // Swarms go by their own names outside. What one is about only shows once you are in it.
 const name = (t) => `Swarm v${t.seq + 1}`;
 const about = (t) => { const m = /^https?:\/\/(?:x|twitter)\.com\/([^/]+)\/status/.exec(t.target); return m ? (m[1] === 'i' ? 'a post on X' : `@${m[1]} on X`) : short(t.target); };
+// Where a swarm was sent, as a web address, or '' when it was only given a name.
+const sourceOf = (t) => { try { const u = new URL(t.target); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; } };
+const out = (text, href) => { if (!href) return text; const a = el('a', null, text); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };
 const crewName = (id) => `v${S.roles.findIndex((r) => r.id === id) + 1}_swarm`;
 const STATUS_REDO = 'building again';
 const STATUS = { done: 'finished', running: 'working', queued: 'queued', failed: 'stopped' };
@@ -429,7 +432,15 @@ const codeUrl = (t) => (t.changes ? `https://github.com/${t.fork}/compare/${enco
 function heading(t) {
   view.made = t.build || '';
   $('vTitle').textContent = name(t);
-  $('vFacts').textContent = [t.wish ? `asked for: ${t.wish.length > 90 ? t.wish.slice(0, 88).trim() + '…' : t.wish}` : '', about(t), view.live ? (t.redo ? STATUS_REDO : 'live') : STATUS[t.status], t.pages ? `${t.pages} ${t.pages === 1 ? 'page' : 'pages'} read` : '', t.lessons ? `${t.lessons} ${t.lessons === 1 ? 'lesson' : 'lessons'} learned` : '', t.repo || ''].filter(Boolean).join(', ');
+  const n = (k, one, many, verb) => (k ? `${k} ${k === 1 ? one : many} ${verb}` : '');
+  const facts = [
+    out(about(t), sourceOf(t)),
+    t.wish ? `asked for: ${t.wish.length > 90 ? t.wish.slice(0, 88).trim() + '…' : t.wish}` : '',
+    view.live ? (t.redo ? STATUS_REDO : 'live') : STATUS[t.status],
+    n(t.pages, 'page', 'pages', 'read'), n(t.lessons, 'lesson', 'lessons', 'learned'),
+    t.repo ? out(t.repo, 'https://github.com/' + t.repo) : '',
+  ].filter(Boolean);
+  $('vFacts').replaceChildren(...facts.flatMap((f, i) => (i ? [', ', f] : [f])));
   $('vDossier').href = urlOf('#article-' + t.id);
   $('vDossier').hidden = t.status !== 'done';
   $('vBuild').href = urlOf('#build-' + t.id);

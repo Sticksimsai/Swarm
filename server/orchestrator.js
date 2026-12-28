@@ -1,7 +1,7 @@
 // The queue and the pipeline: one summon in, seven subagents across it, one dossier out.
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, bus, save, emit, bump, log, newId, brainSave, brainSearch, playbook, styleSave, archiveRun, describe, prunePictures, runDir, loadRun, taskSummary } from './store.js';
+import { db, bus, save, emit, bump, log, newId, brainSave, brainSearch, playbook, styleSave, archiveRun, describe, prunePictures, runDir, loadRun, taskSummary, isShown } from './store.js';
 import { slots } from './browsers.js';
 import { FONTS, releaseDraft, dropDraft, readBuild } from './build.js';
 import { runAgent, suitable, live, mock, MODEL, MODELS, BUILD_MODEL } from './agent.js';
@@ -477,7 +477,7 @@ export async function summonFromX({ target, context, note, summoner, authorId, t
   // one swarm per thing: a second tag that asks for nothing new gets pointed at the first
   // a different request about the same thing deserves its own swarm
   const wish = wishOf(note), same = (a, b) => a.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() === b.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const had = db.tasks.find((t) => t.status !== 'failed' && statusId(t.target) === statusId(target) && (!wish || same(t.wish || '', wish)));
+  const had = db.tasks.find((t) => t.status !== 'failed' && isShown(t) && statusId(t.target) === statusId(target) && (!wish || same(t.wish || '', wish)));
   const mine = db.meta.xSeen && db.meta.xSeen.day === new Date().toISOString().slice(0, 10) ? db.meta.xSeen : (db.meta.xSeen = { day: new Date().toISOString().slice(0, 10), started: 0, people: {} });
   const person = (mine.people[authorId] ||= { started: 0, answers: 0 });
   if (person.answers >= 6) return; // enough for one person in one day

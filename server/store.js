@@ -81,6 +81,13 @@ for (const b of db.brain) {
   b.kind ??= b.tags.includes('dossier') ? 'dossier' : /prompt|blocked|reading/i.test(b.title) ? 'prompting' : /licen|source|repo|clone/i.test(b.title) ? 'code' : 'interface';
 }
 
+// Swarms taken off the site, by number: HIDDEN_SWARMS=2,7. Their files stay on the disk, so clearing the
+// setting brings them back.
+const HIDDEN = new Set((process.env.HIDDEN_SWARMS || '').split(/[^\d]+/).filter(Boolean).map(Number));
+export const isShown = (t) => !!t && !HIDDEN.has(t.seq + 1);
+const hiddenIds = new Set(db.tasks.filter((t) => !isShown(t)).map((t) => t.id));
+export const idShown = (id) => !hiddenIds.has(id);
+
 let timer = null;
 export function save() {
   if (timer) return;
@@ -143,7 +150,7 @@ export function styleSave(taskId, style) {
   db.styles.push({ ...style, taskId, at: Date.now() });
   if (db.styles.length > 1500) db.styles.shift();
   save();
-  emit('styles', { count: db.styles.length });
+  emit('styles', { count: styleCount() });
 }
 
 // Advice earlier runs left for one role.
@@ -224,9 +231,9 @@ for (const t of db.tasks) {
 
 let cache = { key: '', value: null };
 export function database() {
-  const lessons = db.brain.filter((b) => b.kind !== 'dossier').slice(-500);
-  const styles = db.styles.slice(-200);
-  const runs = db.tasks.filter((t) => t.article || t.plan || t.build).slice(-300);
+  const lessons = db.brain.filter((b) => b.kind !== 'dossier' && idShown(b.taskId)).slice(-500);
+  const styles = db.styles.filter((s) => idShown(s.taskId)).slice(-200);
+  const runs = db.tasks.filter((t) => isShown(t) && (t.article || t.plan || t.build)).slice(-300);
   const key = [lessons.length, (lessons.at(-1) || {}).id, styles.length, (styles.at(-1) || {}).at, runs.length, (runs.at(-1) || {}).id, runs.filter((t) => t.article).length, runs.map((t) => (t.build ? t.build.at || 1 : 0)).join('.')].join();
   if (cache.key === key) return cache.value;
   const finds = [
@@ -252,7 +259,8 @@ export function database() {
   return cache.value;
 }
 
-export const lessonCount = () => db.brain.filter((b) => b.kind !== 'dossier').length;
+export const lessonCount = () => db.brain.filter((b) => b.kind !== 'dossier' && idShown(b.taskId)).length;
+export const styleCount = () => db.styles.filter((s) => idShown(s.taskId)).length;
 
 export function brainSearch(query, limit = 5) {
   const terms = String(query || '')
