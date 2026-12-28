@@ -76,7 +76,7 @@ const fake = http.createServer(async (q, r) => {
   send(404, {});
 }).listen(4041);
 inbox.push([{ id: '100', author_id: '3', text: '@bob @swarmbot', created_at: new Date().toISOString(), referenced_tweets: [{ type: 'replied_to', id: '50' }] }, bob]); // from before it was switched on
-const env = { ...process.env, PORT: '4040', DATA_DIR: '/tmp/swarm-x-data', SWARM_MOCK: '1', ALLOW_LOCAL: '1', BROWSERS: '1', ADMIN_KEY: 'k', PUBLIC_URL: 'https://swarm.test', X_API_BASE: 'http://localhost:4041', X_POLL_SECONDS: '0.4', X_CLIENT_ID: 'cid', X_RETRY: process.env.RETRY_TEST ? '777777' : '', X_CLIENT_SECRET: 'shh', CHROME_PATH: process.env.CHROME_PATH || '/usr/bin/google-chrome' };
+const env = { ...process.env, PORT: '4040', DATA_DIR: '/tmp/swarm-x-data', SWARM_MOCK: '1', ALLOW_LOCAL: '1', BROWSERS: '1', ADMIN_KEY: 'k', PUBLIC_URL: 'https://swarm.test', X_API_BASE: 'http://localhost:4041', X_POLL_SECONDS: '0.4', X_CLIENT_ID: 'cid', X_UNLIMITED: '8', X_MAX_PER_DAY: '3', X_RETRY: process.env.RETRY_TEST ? '777777' : '', X_CLIENT_SECRET: 'shh', CHROME_PATH: process.env.CHROME_PATH || '/usr/bin/google-chrome' };
 fs.rmSync(env.DATA_DIR, { recursive: true, force: true });
 const server = spawn('node', ['server/index.js'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
 const state = async () => (await fetch('http://localhost:4040/api/state')).json();
@@ -130,6 +130,10 @@ try {
   check('private people and chat are left alone', (await state()).tasks.length === 2 && replies.length === 3);
   for (const n of [5, 6, 7]) post(n, '3', '@x @swarmbot', { id: '8' + n, author_id: '6', text: 'Project ' + n });
   check('one person can only start two a day', await until(async () => replies.length === 6 && (await state()).tasks.length === 3) && replies.filter((r) => /all your swarms/.test(r.text)).length === 2, JSON.stringify(replies.map((r) => r.text)));
+  for (const n of [9, 10, 11, 12]) post(n, '8', '@x @swarmbot', { id: '9' + n, author_id: '6', text: 'Project ' + n });
+  check('an unlimited account is never turned away', await until(async () => (await state()).tasks.length === 7) && replies.slice(6).length === 4 && replies.slice(6).every((r) => /Swarm v\d/.test(r.text)), JSON.stringify(replies.slice(6).map((r) => r.text)));
+  post(13, '9', '@x @swarmbot', { id: '500', author_id: '6', text: 'Another project' });
+  check('while everyone else still has the daily limit', await until(() => replies.length === 11) && /hive is full/.test(replies[10].text), JSON.stringify(replies.slice(9)));
   await sleep(1200);
   check('only new tags are asked for', BigInt(sawQuery.get('since_id')) >= BigInt(inbox.at(-1)[0].id));
   check('the run finishes without a second answer', await until(async () => (await state()).tasks[0].status === 'done', 60) && replies.filter((r) => r.reply.in_reply_to_tweet_id === t1.id).length === 1);

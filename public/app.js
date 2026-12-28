@@ -584,6 +584,19 @@ function caption() {
   $('verb').textContent = verb;
   $('what').textContent = what;
 }
+// While the big thinking goes on nothing else happens, so show what it is about and for how long.
+const MULL = { builder: () => (view.shownUrl.startsWith('swarm://') ? 'Deciding what to improve' : 'Planning the build'), forker: () => 'Working out what to change' };
+setInterval(() => {
+  const id = view.live && leader();
+  const a = id && view.agents[id];
+  if (!a || a.action !== 'thinking' || !MULL[id]) return;
+  const s = Math.floor(clock() - a.since / 1000);
+  if (s < 5) return;
+  const verb = MULL[id](), time = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} so far`;
+  if (view.stage.kind === 'code' && Date.now() - (view.wroteAt || 0) < 4000) return;
+  say(id, verb, time);
+  if (!view.shownUrl.startsWith('swarm://')) show({ kind: 'step', verb, what: time });
+}, 1000);
 const titleFor = (s) => (s.url.startsWith('swarm://') ? s.title : short(s.url));
 function arriving(s) {
   const id = s.agentId;
@@ -631,6 +644,8 @@ function wrote({ id, tool, text }) {
   const code = tool === 'publish_build' || tool === 'edit_build';
   say(id, code ? (tool === 'edit_build' ? 'Improving the build' : 'Writing the build') : id === 'scribe' ? 'Writing the article' : tool === 'brain_save' ? 'Writing a lesson' : 'Writing up what it found');
   if (id !== leader()) return;
+  view.wroteAt = Date.now();
+  if (view.agents[id]) view.agents[id].action = 'writing';
   const w = $('writer');
   w.classList.toggle('paper', !code);
   if (code) $('written').textContent = text; else $('written').innerHTML = md(text.replace(/^[^\n]*?(?=\s)/, text.length > 1050 ? '' : '$&'));

@@ -18,6 +18,7 @@ const SCOUT = process.env.SCOUT === '1';
 const SCOUT_IDLE_MS = Math.max(1, Number(process.env.SCOUT_IDLE_MINUTES || 10)) * 60_000;
 const X_PER_DAY = Math.max(1, Number(process.env.X_MAX_PER_DAY || 10));
 const X_PER_PERSON = Math.max(1, Number(process.env.X_MAX_PER_PERSON || 2));
+const UNLIMITED = new Set((process.env.X_UNLIMITED || '').split(/[^\d]+/).filter(Boolean)); // X account ids, which stay the same if the name changes
 const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
 
 export const config = { dailyCap: DAILY_CAP, scout: SCOUT };
@@ -37,7 +38,7 @@ const ROLE = Object.fromEntries(ROLES.map((r) => [r.id, r]));
 
 // Several swarms fly at once, and each has a crew of its own.
 const crews = new Map(); // task id -> { role id -> what that agent is doing }
-export const publicAgent = ({ status, action }) => ({ status, action });
+export const publicAgent = ({ status, action, since }) => ({ status, action, ...(action === 'thinking' ? { since } : {}) });
 export const publicCrews = () => Object.fromEntries([...crews].map(([id, crew]) => [id, Object.fromEntries(Object.entries(crew).map(([r, a]) => [r, publicAgent(a)]))]));
 function setAgent(task, id, patch) {
   if (!crews.has(task.id)) crews.set(task.id, {});
@@ -245,6 +246,8 @@ async function runRole(task, roleId, code = null) {
       maxTokens: role.maxTokens,
       maxSteps: role.maxSteps,
       effort: role.effort,
+      // the big builds are thought through for minutes at a time, so say so instead of showing the last step
+      onThink: () => role.effort && setAgent(task, roleId, { action: 'thinking', since: Date.now() }),
       onCode: (tool, text) => emit('code', { id: roleId, taskId: task.id, tool, text }),
       system: SYSTEM(role),
       prompt: PROMPTS[roleId](task),
@@ -473,6 +476,7 @@ async function linkedRepo(text) {
   return info && { full_name: info.full_name, open: info.open_licence };
 }
 export async function summonFromX({ target, context, note, summoner, authorId, tweetId, own }) {
+  const vip = UNLIMITED.has(String(authorId));
   if (db.tasks.some((t) => t.tweetId === tweetId)) return;
   // one swarm per thing: a second tag that asks for nothing new gets pointed at the first
   // a different request about the same thing deserves its own swarm
@@ -480,18 +484,18 @@ export async function summonFromX({ target, context, note, summoner, authorId, t
   const had = db.tasks.find((t) => t.status !== 'failed' && isShown(t) && statusId(t.target) === statusId(target) && (!wish || same(t.wish || '', wish)));
   const mine = db.meta.xSeen && db.meta.xSeen.day === new Date().toISOString().slice(0, 10) ? db.meta.xSeen : (db.meta.xSeen = { day: new Date().toISOString().slice(0, 10), started: 0, people: {} });
   const person = (mine.people[authorId] ||= { started: 0, answers: 0 });
-  if (person.answers >= 6) return; // enough for one person in one day
+  if (!vip && person.answers >= 6) return; // enough for one person in one day
   const answer = (text) => { person.answers++; queueReply(tweetId, text); };
   if (had) return answer(already({ v: had.seq + 1, link: linkTo(had), done: had.status === 'done', fork: !!had.fork }));
   if (!(await suitable({ target, context, note }))) { console.log('[x] not a fit for a swarm:', target); return; }
-  if (person.started >= X_PER_PERSON) return answer(spent());
-  if (mine.started >= X_PER_DAY || startedToday() >= DAILY_CAP) return answer(full());
+  if (!vip && person.started >= X_PER_PERSON) return answer(spent());
+  if (!vip && (mine.started >= X_PER_DAY || startedToday() >= DAILY_CAP)) return answer(full());
   const repo = wantsFork(note) ? await linkedRepo(`${target}\n${context}`) : null;
   // nobody waits while a place is free
   const ahead = Math.max(0, db.tasks.filter((t) => t.status === 'queued').length + running.size + 1 - AT_ONCE);
-  const task = enqueue({ source: 'x', target, context, note, summoner, tweetId });
+  const task = enqueue({ source: 'x', target, context, note, summoner, tweetId, vip });
   if (!task) return;
-  mine.started++;
+  if (!vip) mine.started++; // their swarms never use up anyone else's places
   person.started++;
   answer(opening({ seed: tweetId, v: task.seq + 1, link: linkTo(task), ahead, note, wish, repo, canFork: github.forkEnabled, own }));
 }
@@ -502,11 +506,11 @@ let capLogged = '';
 
 function startedToday() {
   const day = new Date().toISOString().slice(0, 10);
-  return db.tasks.filter((t) => t.startedAt && new Date(t.startedAt).toISOString().slice(0, 10) === day).length;
+  return db.tasks.filter((t) => !t.vip && t.startedAt && new Date(t.startedAt).toISOString().slice(0, 10) === day).length;
 }
 export const runsToday = startedToday;
 
-export function enqueue({ source, target, model, context = '', note = '', summoner = null, tweetId = null }) {
+export function enqueue({ source, target, model, context = '', note = '', summoner = null, tweetId = null, vip = false }) {
   const clean = String(target || '').trim().slice(0, 500);
   if (!clean) throw new Error('A target is required');
   if (tweetId && db.tasks.some((t) => t.tweetId === tweetId)) return null;
@@ -524,6 +528,7 @@ export function enqueue({ source, target, model, context = '', note = '', summon
     wish: wishOf(note).slice(0, 1200),
     summoner,
     tweetId,
+    ...(vip ? { vip } : {}),
     status: 'queued',
     createdAt: Date.now(),
     agents: {},
@@ -539,8 +544,9 @@ export function enqueue({ source, target, model, context = '', note = '', summon
 
 export function kick() {
   while (modelReady && running.size < AT_ONCE) {
-    const task = db.tasks.find((t) => t.status === 'queued' && !running.has(t));
-    if (!task || !roomToday()) return;
+    const room = roomToday();
+    const task = db.tasks.find((t) => t.status === 'queued' && !running.has(t) && (room || t.vip));
+    if (!task) return;
     running.add(task);
     fly(task).catch((e) => console.error('[queue]', e.message));
   }

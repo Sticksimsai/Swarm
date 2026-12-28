@@ -75,7 +75,7 @@ async function mockCreate({ system, tools, messages }, onDelta, onCode) {
     stop_reason: 'tool_use',
     content: [await say(text), { type: 'tool_use', id: `mock_${turn}_${name}`, name, input }],
   });
-  await sleep(300);
+  await sleep(role === 'Builder' ? Number(process.env.MOCK_THINK || 300) : 300);
   if (turn < 3 && has('browser_open') && pages.length) {
     return use('browser_open', { url: pages[(start + turn) % pages.length] }, `Scripted step ${turn + 1}. Opening the next page to read its headings, links and controls before deciding where to go.`);
   }
@@ -99,7 +99,7 @@ async function mockCreate({ system, tools, messages }, onDelta, onCode) {
   return use('finish', { report: '# Scripted headline about fee splits\n\n## Scripted test report\n\n- This run used the **test model**, not a real one.\n- The browser activity on the wall was real.' }, 'Scripted step. Enough gathered here, so writing up the findings and handing them to the rest of the swarm.');
 }
 
-export async function runAgent({ model = MODEL, system, prompt, tools, handlers, maxTokens = 4096, maxSteps = MAX_STEPS, effort = null, onCode = () => {}, onLog, onDelta = () => {}, onUsage = () => {}, useWebSearch = false }) {
+export async function runAgent({ model = MODEL, system, prompt, tools, handlers, maxTokens = 4096, maxSteps = MAX_STEPS, effort = null, onCode = () => {}, onThink = () => {}, onLog, onDelta = () => {}, onUsage = () => {}, useWebSearch = false }) {
   if (!live && !mock) throw new Error('No model key: set ANTHROPIC_API_KEY');
   const messages = [{ role: 'user', content: prompt }];
   const defs = [...tools, FINISH_TOOL];
@@ -126,6 +126,7 @@ export async function runAgent({ model = MODEL, system, prompt, tools, handlers,
 
     let res;
     try {
+      onThink();
       if (mock) res = await mockCreate(request, onDelta, onCode);
       else {
         const stream = client.messages.stream({ ...request, messages: cached(messages) });
