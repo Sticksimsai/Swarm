@@ -43,5 +43,3 @@ services:
         value: "10"
       - key: X_RETRY         # ids of tags to go back to, once each
         value: "2137577819374748111"
-      - key: X_UNLIMITED     # X account ids with no limits: @ascendcodes
-        value: "1875897015357308928"

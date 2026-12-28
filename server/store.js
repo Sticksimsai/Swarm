@@ -24,9 +24,9 @@ for (const t of db.tasks) {
   const cut = 'Interrupted by a restart';
   const again = t.status === 'failed' && (t.error === cut || /credit balance/i.test(t.error || '')) && Date.now() - t.finishedAt < 6 * 3600_000;
   if (t.status === 'running' || again) {
-    // somebody was given the link, so it goes back in line and starts again, up to three times
+    // somebody was given the link, so it goes back in line and starts again, up to six times
     t.restarts = (t.restarts ?? (t.restarted ? 1 : 0)) + 1;
-    if (t.restarts <= 3) Object.assign(t, { status: 'queued', error: null, agents: {}, findings: {}, startedAt: null, finishedAt: null, pages: 0 });
+    if (t.restarts <= 6) Object.assign(t, { status: 'queued', error: null, agents: {}, findings: {}, startedAt: null, finishedAt: null, pages: 0 });
     else if (t.status === 'running') Object.assign(t, { status: 'failed', error: 'Interrupted by a restart', finishedAt: Date.now() });
   }
 }

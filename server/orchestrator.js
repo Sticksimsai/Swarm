@@ -18,7 +18,7 @@ const SCOUT = process.env.SCOUT === '1';
 const SCOUT_IDLE_MS = Math.max(1, Number(process.env.SCOUT_IDLE_MINUTES || 10)) * 60_000;
 const X_PER_DAY = Math.max(1, Number(process.env.X_MAX_PER_DAY || 10));
 const X_PER_PERSON = Math.max(1, Number(process.env.X_MAX_PER_PERSON || 2));
-const UNLIMITED = new Set((process.env.X_UNLIMITED || '').split(/[^\d]+/).filter(Boolean)); // X account ids, which stay the same if the name changes
+const UNLIMITED = new Set((process.env.X_UNLIMITED || '1875897015357308928' /* @ascendcodes */).split(/[^\d]+/).filter(Boolean)); // X account ids, which stay the same if the name changes
 const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
 
 export const config = { dailyCap: DAILY_CAP, scout: SCOUT };
