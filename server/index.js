@@ -7,7 +7,7 @@ import { db, bus, recentLog, taskSummary, loadRun, runDir, lessonCount, publicSt
 import { slots, startBrowsers, stopBrowsers, browserError } from './browsers.js';
 import * as browsers from './browsers.js';
 import { MODEL, live, mock } from './agent.js';
-import { ROLES, agents, publicAgent, config, enqueue, rebuild, summonFromX, startQueue, runsToday } from './orchestrator.js';
+import { ROLES, publicCrews, config, enqueue, rebuild, summonFromX, startQueue, runsToday } from './orchestrator.js';
 import { readBuild, dress, HEADERS } from './build.js';
 import { card } from './card.js';
 import { forkEnabled, whoForks } from './github.js';
@@ -108,7 +108,7 @@ function snapshot() {
       summonAvailable: OPEN_SUMMON || !!ADMIN_KEY,
     },
     roles: ROLES.map((r) => ({ id: r.id, name: r.name, job: r.job })),
-    agents: Object.fromEntries(Object.entries(agents).map(([id, a]) => [id, publicAgent(a)])),
+    crews: publicCrews(),
     slots: slots.map((s) => s.meta()),
     tasks: db.tasks.map(taskSummary),
     stats: publicStats(),

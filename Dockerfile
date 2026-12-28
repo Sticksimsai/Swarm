@@ -10,4 +10,4 @@ RUN npm ci --omit=dev \
 COPY server ./server
 COPY public ./public
 EXPOSE 3000
-CMD ["node", "--max-old-space-size=160", "server/index.js"]
+CMD ["node", "--max-old-space-size=512", "server/index.js"]

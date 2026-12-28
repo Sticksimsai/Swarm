@@ -47,7 +47,7 @@ try {
   const onTarget = (s) => s.url.includes('4010') && s.title.includes('Honeypot') && s.boxes.length > 2;
   let mid;
   for (let i = 0; i < 25; i++) { mid = await (await fetch(base + '/api/state')).json(); if (mid.slots.some(onTarget)) break; await sleep(200); }
-  check('task running with agents working', mid.tasks[0]?.status === 'running' && Object.values(mid.agents).some((a) => a.status === 'working'));
+  check('task running with agents working', mid.tasks[0]?.status === 'running' && Object.values(mid.crews[mid.tasks[0].id] || {}).some((a) => a.status === 'working'));
   check('a browser is on the target', mid.slots.some(onTarget), JSON.stringify(mid.slots.map((s) => s.url)));
 
   let done = null;

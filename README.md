@@ -62,9 +62,11 @@ Set `ANTHROPIC_API_KEY`; Render generates `ADMIN_KEY`. Everything else is option
 
 ### Server size
 
-- **Starter (512 MB)**: the default here. One browser that the agents take turns with, `LITE=1`. If a
-  page would use too much memory it is dropped and the agent is told to try a lighter one.
-- **Standard (2 GB)**: set `plan: standard`, `BROWSERS=3`, `LITE=0`. Three agents browse at once.
+- **Standard (2 GB)**: the default here. Three swarms fly at once, each with its own crew, recording and browser. A page
+  that needs too much memory costs only the swarm that opened it (`BROWSER_LIMIT_MB`, `MEMORY_LIMIT_MB`).
+- **Starter (512 MB)**: set `plan: starter`, `BROWSERS=1`, `LITE=1` and drop the two limits. One swarm at a time.
+
+`SWARMS_AT_ONCE` can hold it below the number of browsers. A swarm cut off by a restart goes back in line once.
 
 ## Switches (all off until you set them)
 
@@ -100,7 +102,8 @@ Set `ANTHROPIC_API_KEY`; Render generates `ADMIN_KEY`. Everything else is option
 
     node test/run.mjs     # the whole pipeline and the page
     node test/x.mjs       # tags and replies on X
-    node test/fork.mjs    # forking, and several swarms at once
+    node test/fork.mjs    # forking
+    node test/many.mjs    # several swarms at once
 
 Runs the real server and real Chrome against a local page with a scripted model
 (`SWARM_MOCK=1`), so the pipeline, tools, streams and dashboard are exercised without a key.

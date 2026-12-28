@@ -12,7 +12,7 @@ const TOUCH = matchMedia('(hover: none)').matches;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const compact = (n) => (n >= 1e4 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString('en'));
 const short = (t) => t.replace(/^https?:\/\/(www\.)?/, '').replace(/\?.*$/, '').replace(/\/$/, '');
-const S = { config: {}, roles: [], agents: {}, slots: [], tasks: [], stats: {}, brainCount: 0, styleCount: 0, log: [] };
+const S = { config: {}, roles: [], crews: {}, slots: [], tasks: [], stats: {}, brainCount: 0, styleCount: 0, log: [] };
 // Swarms go by their own names outside. What one is about only shows once you are in it.
 const name = (t) => `Swarm v${t.seq + 1}`;
 const about = (t) => { const m = /^https?:\/\/(?:x|twitter)\.com\/([^/]+)\/status/.exec(t.target); return m ? (m[1] === 'i' ? 'a post on X' : `@${m[1]} on X`) : short(t.target); };
@@ -372,10 +372,11 @@ function surface() {
 inside.addEventListener('pointerleave', () => { if (view.state === 'peek') surface(); });
 inside.addEventListener('click', () => { if (view.state === 'peek') go('#run-' + view.id); });
 
+const elsewhere = (index) => ({ index, agent: null, agentId: null, url: '', boxes: [] }); // a browser another swarm is using
 async function loadView(t) {
   const token = ++view.token;
   Object.assign(view, { id: t.id, live: t.status === 'running', agents: {}, slots: [], pics: {}, focus: 0, pinned: false });
-  for (const r of S.roles) view.agents[r.id] = view.live ? { ...S.agents[r.id] } : { status: 'waiting' };
+  for (const r of S.roles) view.agents[r.id] = { status: 'waiting', ...(view.live && (S.crews[t.id] || {})[r.id]) };
   Object.assign(view, { lately: {}, shownUrl: '' });
   $('now').textContent = '';
   $('blank').textContent = '';
@@ -389,19 +390,20 @@ async function loadView(t) {
   heading(t);
   renderMinds();
   if (view.live) {
-    view.slots = S.slots.map((s) => ({ ...s, boxes: [] }));
+    view.slots = S.slots.map((s) => (s.taskId === t.id ? { ...s, boxes: [] } : elsewhere(s.index)));
     const busy = view.slots.find((s) => s.agentId);
     if (busy) view.focus = busy.index;
     renderTabs();
     S.log.filter((l) => l.taskId === t.id).forEach(addLog);
-    view.slots.forEach((s) => loadShot(s.index));
+    view.slots.forEach((s) => { if (s.taskId === t.id) loadShot(s.index); });
+    if (!view.slots.some((v) => v.taskId)) $('blank').textContent = 'Other swarms have the browsers. This one gets the next that comes free.';
     if (busy) { view.shownUrl = busy.url; if (busy.scanned) arrived(busy); }
     release();
     return;
   }
   renderTabs();
   release();
-  if (t.status === 'queued') { $('blank').textContent = 'Queued. This swarm takes off when the one before it lands.'; return; }
+  if (t.status === 'queued') { $('blank').textContent = 'Queued. This swarm takes off as soon as there is room.'; return; }
   const d = await fetch('/api/tasks/' + t.id).then((r) => r.json()).catch(() => null);
   if (token !== view.token) return;
   if (!d || !d.recording || !d.recording.events.length) {
@@ -615,8 +617,9 @@ function wrote({ id, tool, text }) {
 // ---------- the browser, whole ----------
 function renderTabs() {
   const box = $('tabs');
-  box.hidden = view.slots.length < 2;
-  box.replaceChildren(...view.slots.map((s) => {
+  const mine = view.slots.filter((s) => s.agentId || view.pics[s.index] || s.index === view.focus);
+  box.hidden = mine.length < 2;
+  box.replaceChildren(...mine.map((s) => {
     const b = el('button', s.agentId ? 'busy' : '', s.agentId ? crewName(s.agentId) : `browser ${s.index + 1}`);
     b.type = 'button';
     b.setAttribute('aria-pressed', String(view.focus === s.index));
@@ -658,12 +661,12 @@ const shots = {};
 const shotOf = (i) => (shots[i] ??= { busy: false, again: false, shown: 0, waiting: null, url: '' });
 async function loadShot(index) {
   const q = shotOf(index);
-  if (!view.live || view.state === 'closed') return;
+  if (!view.live || view.state === 'closed' || (S.slots[index] || {}).taskId !== view.id) return;
   if (q.busy) { q.again = true; return; }
   q.busy = true;
   try {
     const res = await fetch('/frame/' + index);
-    if (res.ok && view.live) {
+    if (res.ok && view.live && (S.slots[index] || {}).taskId === view.id) {
       const url = URL.createObjectURL(await res.blob());
       await showPicture(index, url);
       const old = q.url;
@@ -1295,13 +1298,14 @@ $('summon').addEventListener('submit', async (e) => {
 
 // ---------- live ----------
 const ON = {
-  log(l) { S.log.push(l); if (S.log.length > 300) S.log.shift(); if (view.live && l.taskId === view.id) addLog(l); },
+  log(l) { S.log.push(l); if (S.log.length > 900) S.log.shift(); if (view.live && l.taskId === view.id) addLog(l); },
   code(c) { if (view.live && c.taskId === view.id) wrote(c); },
-  delta(d) { if (view.live) addDelta(d); },
-  agent(a) { S.agents[a.id] = a; if (view.live && a.taskId === view.id) { view.agents[a.id] = a; updateMind(a.id); } },
+  delta(d) { if (view.live && d.taskId === view.id) addDelta(d); },
+  agent(a) { (S.crews[a.taskId] ||= {})[a.id] = a; if (view.live && a.taskId === view.id) { view.agents[a.id] = a; updateMind(a.id); } },
   task(t) {
     const i = S.tasks.findIndex((x) => x.id === t.id);
     if (i >= 0) S.tasks[i] = t; else S.tasks.push(t);
+    if (t.status !== 'running') delete S.crews[t.id];
     renderTasks();
     if (view.id !== t.id || view.state === 'closed') return;
     view.made = t.build || '';
@@ -1312,6 +1316,7 @@ const ON = {
   browser(s) {
     S.slots[s.index] = s;
     if (!view.live) return;
+    if (s.taskId !== view.id) { if (view.slots[s.index].taskId) { view.slots[s.index] = elsewhere(s.index); renderTabs(); } return; }
     const mine = { ...s, boxes: [] };
     view.slots[s.index] = mine;
     if (s.agentId && !s.scanned && s.url) arriving(mine);

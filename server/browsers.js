@@ -2,12 +2,12 @@
 // picture by picture, so what you see on the wall is the browser the agent is driving.
 import { chromium } from 'playwright-core';
 import { assertPublicUrl, hostAllowed } from './guard.js';
-import { emit, bump, isDesigned } from './store.js';
+import { bus, emit, bump, isDesigned } from './store.js';
 import { HEADERS, dress, fontFile } from './build.js';
-import { startMemoryGuard, killBrowser } from './memory.js';
+import { startMemoryGuard, killBrowser, MARK } from './memory.js';
 
 const COUNT = Math.max(1, Math.min(6, Number(process.env.BROWSERS || 3)));
-// LITE=1 trades some fidelity for memory, so one browser fits a 512 MB server.
+// LITE=1 trades some fidelity for memory, so one browser fits a 512 MB server. Two GB is enough for three.
 const LITE = process.env.LITE === '1';
 const VIEW = { width: 1440, height: 810 };
 
@@ -19,6 +19,8 @@ class Slot {
     this.index = index;
     this.agent = null;
     this.agentId = null;
+    this.taskId = null; // whose swarm is using it
+    this.browser = null;
     this.boxes = [];
     this.url = '';
     this.title = '';
@@ -33,7 +35,7 @@ class Slot {
   }
 
   meta() {
-    return { index: this.index, agent: this.agent, agentId: this.agentId, url: this.url, title: this.title, boxes: this.boxes, scanned: this.scanned, n: this.n, live: !!this.page };
+    return { index: this.index, agent: this.agent, agentId: this.agentId, taskId: this.taskId, url: this.url, title: this.title, boxes: this.boxes, scanned: this.scanned, n: this.n, live: !!this.page };
   }
 
   announce() {
@@ -56,7 +58,7 @@ class Slot {
           if (font) return route.fulfill({ body: font, contentType: 'font/woff2', headers: { 'Access-Control-Allow-Origin': '*' } });
           return u.pathname === '/' ? route.fulfill({ body: dress(this.draft), contentType: 'text/html; charset=utf-8', headers: HEADERS }) : route.abort();
         }
-        if (LITE && ['media', 'font'].includes(route.request().resourceType())) return route.abort('blockedbyclient');
+        if ((LITE ? ['media', 'font'] : ['media']).includes(route.request().resourceType())) return route.abort('blockedbyclient');
         if (u.protocol === 'http:' || u.protocol === 'https:') {
           if (!(await hostAllowed(u.hostname))) return route.abort('blockedbyclient');
           bump('requests');
@@ -73,7 +75,7 @@ class Slot {
     this.page.on('crash', () => {
       this.page = null;
       console.error(`[browsers] page ${this.index + 1} crashed; relaunching`);
-      killBrowser(); // the disconnect handler brings everything back
+      killBrowser(this.index); // the disconnect handler brings everything back
     });
     this.page.on('pageerror', (e) => this.faults.length < 8 && this.faults.push(e.message.split('\n')[0].slice(0, 200)));
     this.page.on('dialog', (d) => d.dismiss().catch(() => {}));
@@ -82,7 +84,7 @@ class Slot {
       cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
       this.push(Buffer.from(data, 'base64'));
     });
-    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 62, maxWidth: VIEW.width, maxHeight: VIEW.height, everyNthFrame: LITE ? 4 : 2 });
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 62, maxWidth: VIEW.width, maxHeight: VIEW.height, everyNthFrame: 4 });
     await this.snap();
   }
 
@@ -98,7 +100,7 @@ class Slot {
 
   async snap() {
     try {
-      const buf = await this.page.screenshot({ type: 'jpeg', quality: 62 });
+      const buf = await this.page.screenshot({ type: 'jpeg', quality: 62, timeout: 6000 });
       this.lastFrameAt = 0;
       this.push(buf);
       return true;
@@ -124,11 +126,15 @@ class Slot {
     this.announce();
   }
 
-  measure() {
+  async measure() {
+    // Let a scroll or a late change reach the screen first. Some pages, raw files among them, switch their
+    // own scripts off, so the wait is ended from out here: in there it would never finish.
+    await Promise.race([
+      this.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))).catch(() => {}),
+      new Promise((r) => setTimeout(r, 400)),
+    ]);
     return this.page
-      .evaluate(async ({ width, height }) => {
-        // let a scroll or a late change reach the screen first
-        await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, 400))]);
+      .evaluate(({ width, height }) => {
         const out = [];
         for (const n of document.querySelectorAll('a[href], button, input, h1, h2, h3')) {
           const r = n.getBoundingClientRect();
@@ -213,7 +219,7 @@ class Slot {
       let timer;
       const limit = new Promise((_, no) => {
         timer = setTimeout(() => {
-          killBrowser();
+          killBrowser(this.index);
           no(new Error('That page took too long, so it was stopped'));
         }, ms);
       });
@@ -321,6 +327,7 @@ class Slot {
       throw new Error(`Could not load ${url}: ${e.message.split('\n')[0]}`);
     }
     bump('pages');
+    if (this.taskId) bus.emit('page', this.taskId);
     await this.scan();
     await this.page.waitForTimeout(1200);
     const data = await this.page
@@ -336,7 +343,7 @@ class Slot {
     const host = new URL(this.url).hostname.replace(/^www\./, '');
     if (status < 400 && !/duckduckgo|jina\.ai|github\.com|^api\./.test(host)) {
       const style = await this.measureStyle();
-      if (style && isDesigned(style)) emit('style', { host, title: (await this.page.title().catch(() => '')).slice(0, 120), ...style });
+      if (style && isDesigned(style)) emit('style', { taskId: this.taskId, host, title: (await this.page.title().catch(() => '')).slice(0, 120), ...style });
     }
     this.title = (await this.page.title().catch(() => '')) || this.url;
     this.announce();
@@ -363,7 +370,11 @@ class Slot {
     };
   }
 
-  async claim(agentName, agentId) {
+  async claim(agentName, agentId, taskId) {
+    this.taskId = taskId;
+    this.url = '';
+    this.title = '';
+    this.boxes = [];
     this.agent = agentName;
     this.scanned = false;
     this.drafts = 0;
@@ -372,18 +383,18 @@ class Slot {
   }
 
   release() {
-    if (LITE && this.page) {
+    if (this.page) {
       this.parked = true;
       this.page.goto('about:blank').catch(() => {}); // hand the page's memory back
     }
     this.agent = null;
     this.agentId = null;
     this.announce();
+    this.taskId = null;
   }
 }
 
 export const slots = Array.from({ length: COUNT }, (_, i) => new Slot(i));
-let browser = null;
 let stopping = false;
 
 async function ready(slot) {
@@ -392,43 +403,47 @@ async function ready(slot) {
 }
 export let browserError = null;
 
-startMemoryGuard(() => {
-  for (const s of slots) s.tooHeavy = true;
-});
+startMemoryGuard((index) => { slots[index].tooHeavy = true; });
 
-let failures = 0;
-export async function startBrowsers() {
-  let launched = false;
+// Each slot has a browser of its own, so when one goes down the others carry on.
+async function launch(slot) {
+  if (stopping) return;
+  let up = false;
   try {
-    browser = await chromium.launch({
+    const browser = await chromium.launch({
       headless: true,
       executablePath: process.env.CHROME_PATH || undefined,
-      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--mute-audio', ...(LITE ? ['--renderer-process-limit=1', '--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process', '--disable-extensions', '--js-flags=--max-old-space-size=160'] : [])],
+      args: [MARK + slot.index, '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--mute-audio', '--renderer-process-limit=1', '--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process', '--disable-extensions', `--js-flags=--max-old-space-size=${LITE ? 160 : 384}`],
     });
-    launched = true;
+    up = true;
+    slot.browser = browser;
     browser.on('disconnected', () => {
-      for (const s of slots) s.page = null;
+      slot.page = null;
+      slot.browser = null;
       if (stopping) return;
-      browserError = 'restarting';
-      console.error('[browsers] chromium exited; relaunching');
-      setTimeout(startBrowsers, 1000);
+      console.error(`[browsers] browser ${slot.index + 1} exited; relaunching`);
+      setTimeout(() => launch(slot), 1000);
     });
-    for (const s of slots) await s.init(browser);
+    await slot.init(browser);
+    slot.failures = 0;
     browserError = null;
-    failures = 0;
-    console.log(`[browsers] ${slots.length} live`);
   } catch (e) {
-    browserError = e.message.split('\n')[0];
-    console.error('[browsers] could not start:', browserError);
-    if (stopping || ++failures > 20) return;
-    if (browser && browser.isConnected()) killBrowser(); // up but unusable: its disconnect handler relaunches
-    else if (!launched) setTimeout(startBrowsers, 3000); // never came up, so nothing else will retry
+    const why = e.message.split('\n')[0];
+    console.error(`[browsers] browser ${slot.index + 1} could not start:`, why);
+    slot.failures = (slot.failures || 0) + 1;
+    if (!slots.some((s) => s.page)) browserError = why;
+    if (stopping || slot.failures > 20) return;
+    if (up && slot.browser) killBrowser(slot.index); // up but unusable: its disconnect handler relaunches
+    else if (!up) setTimeout(() => launch(slot), 3000); // never came up, so nothing else will retry
   }
+}
+export async function startBrowsers() {
+  for (const s of slots) await launch(s); // one after another, which is kinder to a small server
+  console.log(`[browsers] ${slots.filter((s) => s.page).length} live`);
 }
 
 export async function stopBrowsers() {
   stopping = true;
-  if (!browser) return;
-  await Promise.race([browser.close().catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
-  killBrowser(); // whatever is left
+  await Promise.race([Promise.all(slots.map((s) => s.browser && s.browser.close().catch(() => {}))), new Promise((r) => setTimeout(r, 2000))]);
+  for (const s of slots) killBrowser(s.index); // whatever is left
 }

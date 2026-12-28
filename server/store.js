@@ -22,9 +22,9 @@ for (const t of db.tasks) {
     for (const k of ['redo', 'findings', 'dossier', 'styles', 'draft']) delete t[k];
   }
   if (t.status === 'running') {
-    t.status = 'failed';
-    t.error = 'Interrupted by a restart';
-    t.finishedAt = Date.now();
+    // somebody was given the link, so it goes back in line and starts again, once
+    if (!t.restarted) Object.assign(t, { status: 'queued', restarted: true, agents: {}, findings: {}, startedAt: null });
+    else Object.assign(t, { status: 'failed', error: 'Interrupted by a restart', finishedAt: Date.now() });
   }
 }
 
@@ -104,7 +104,7 @@ export function emit(type, data) {
   const ev = { type, data, at: Date.now() };
   if (type === 'log') {
     recent.push(data);
-    if (recent.length > 300) recent.shift();
+    if (recent.length > 900) recent.shift();
   }
   bus.emit('event', ev);
 }

@@ -2,7 +2,7 @@ services:
   - type: web
     name: swarm
     runtime: docker
-    plan: starter         # 512 MB: one live browser. For three, use standard with BROWSERS=3 and LITE=0
+    plan: standard        # 2 GB: three swarms at once. On starter (512 MB) use BROWSERS=1 and LITE=1
     healthCheckPath: /healthz
     disk:
       name: swarm-data
@@ -17,10 +17,14 @@ services:
         value: claude-sonnet-5-6
       - key: BUILD_MODEL     # makes the build outs
         value: claude-opus-5-6
-      - key: BROWSERS
-        value: "1"
+      - key: BROWSERS        # also how many swarms fly at once, unless SWARMS_AT_ONCE says fewer
+        value: "3"
       - key: LITE
-        value: "1"
+        value: "0"
+      - key: MEMORY_LIMIT_MB  # everything together; the heaviest page is dropped before this
+        value: "1600"
+      - key: BROWSER_LIMIT_MB
+        value: "700"
       - key: MAX_TASKS_PER_DAY
         value: "24"
       - key: SCOUT
