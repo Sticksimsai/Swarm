@@ -9,6 +9,7 @@ import { buildTools } from './tools.js';
 import * as github from './github.js';
 import { openCode } from './code.js';
 import { queueReply, wishOf } from './x.js';
+import { opening, already, spent, full, wantsFork } from './replies.js';
 
 const DAILY_CAP = Math.max(1, Number(process.env.MAX_TASKS_PER_DAY || 24));
 const SCOUT = process.env.SCOUT === '1';
@@ -439,6 +440,14 @@ async function runTask(task) {
 // ---- a tag on X: start a swarm, then answer once with the link ----
 const statusId = (url) => (/(?:x|twitter)\.com\/[^/]+\/status\/(\d+)/.exec(url) || [])[1] || String(url).replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/$/, '').toLowerCase();
 const linkTo = (t) => `${PUBLIC_URL}/v${t.seq + 1}`;
+// A repository linked in the post can be named in the reply, and its licence known before promising a fork.
+async function linkedRepo(text) {
+  const m = /https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)/i.exec(text);
+  const name = m && github.cleanRepo(m[1]);
+  if (!name) return null;
+  const info = await github.repoInfo(name).catch(() => null);
+  return info && { full_name: info.full_name, open: info.open_licence };
+}
 export async function summonFromX({ target, context, note, summoner, authorId, tweetId }) {
   if (db.tasks.some((t) => t.tweetId === tweetId)) return;
   // one swarm per thing: a second tag that asks for nothing new gets pointed at the first
@@ -449,16 +458,17 @@ export async function summonFromX({ target, context, note, summoner, authorId, t
   const person = (mine.people[authorId] ||= { started: 0, answers: 0 });
   if (person.answers >= 6) return; // enough for one person in one day
   const answer = (text) => { person.answers++; queueReply(tweetId, text); };
-  if (had) return answer(had.status === 'done' ? `Swarm v${had.seq + 1} has already been here. See what it found: ${linkTo(had)}` : `Swarm v${had.seq + 1} is already on this. Watch it: ${linkTo(had)}`);
+  if (had) return answer(already({ v: had.seq + 1, link: linkTo(had), done: had.status === 'done', fork: !!had.fork }));
   if (!(await suitable({ target, context, note }))) { console.log('[x] not a fit for a swarm:', target); return; }
-  if (person.started >= X_PER_PERSON) return answer('That is all your swarms for today. Tag again tomorrow.');
-  if (mine.started >= X_PER_DAY || startedToday() >= DAILY_CAP) return answer('The hive is full for today. Tag again tomorrow and a swarm will take it.');
+  if (person.started >= X_PER_PERSON) return answer(spent());
+  if (mine.started >= X_PER_DAY || startedToday() >= DAILY_CAP) return answer(full());
+  const repo = wantsFork(note) ? await linkedRepo(`${target}\n${context}`) : null;
   const ahead = db.tasks.filter((t) => t.status === 'queued' || t.status === 'running').length;
   const task = enqueue({ source: 'x', target, context, note, summoner, tweetId });
   if (!task) return;
   mine.started++;
   person.started++;
-  answer(ahead ? `Swarm v${task.seq + 1} is lined up behind ${ahead} ${ahead === 1 ? 'other' : 'others'}${wish ? ', with your request in its brief' : ''}. It takes off here: ${linkTo(task)}` : `Swarm v${task.seq + 1} has begun${wish ? ', with your request in its brief' : ''}. Watch it live: ${linkTo(task)}`);
+  answer(opening({ seed: tweetId, v: task.seq + 1, link: linkTo(task), ahead, note, wish, repo, canFork: github.forkEnabled }));
 }
 
 // ---- queue ----

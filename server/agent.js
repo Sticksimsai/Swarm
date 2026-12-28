@@ -117,7 +117,8 @@ export async function runAgent({ model = MODEL, system, prompt, tools, handlers,
       max_tokens: maxTokens,
       system,
       messages,
-      tools: useWebSearch && webSearchType && !lastStep ? [...defs, { type: webSearchType, name: 'web_search', max_uses: 4 }] : defs,
+      // the tools must stay the same from the first step to the last, or the API refuses the earlier thinking
+      tools: useWebSearch && webSearchType ? [...defs, { type: webSearchType, name: 'web_search', max_uses: 4 }] : defs,
       ...(lastStep && extras.forced ? { tool_choice: { type: 'tool', name: 'finish' } } : {}),
       ...(effort && extras.thinking && !(lastStep && extras.forced) ? { thinking: { type: 'adaptive' } } : {}),
       ...(effort && extras.effort ? { output_config: { effort } } : {}),
@@ -143,6 +144,11 @@ export async function runAgent({ model = MODEL, system, prompt, tools, handlers,
     } catch (e) {
       if (webSearchType && e.status === 400 && /web_search|tool/i.test(e.message || '')) {
         webSearchType = null; // this API version does not accept it; carry on with browsers only
+        step--;
+        continue;
+      }
+      if (e.status === 400 && /thinking.*block|signature/i.test(e.message || '') && messages.some((m) => m.role === 'assistant' && m.content.some((b) => /thinking$/.test(b.type)))) {
+        for (const m of messages) if (m.role === 'assistant') m.content = m.content.filter((b) => !/thinking$/.test(b.type)); // carry on without it
         step--;
         continue;
       }

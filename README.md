@@ -75,6 +75,8 @@ Set `ANTHROPIC_API_KEY`; Render generates `ADMIN_KEY`. Everything else is option
   the account answers them once with `/v<number>`. A link in the tag itself becomes the target instead.
   Words in the tag ("fork this but add dark mode") become the request the build has to answer, and a
   different request about the same post gets its own swarm.
+  Replies are put together in `server/replies.js` from the swarm's own wording. They name a linked repo and the kind of
+  thing asked for, and never repeat a person's text.
   Limits: `X_MAX_PER_DAY` (10), `X_MAX_PER_PERSON` (2). Tagging with just "stop" opts a person out.
   A second tag on the same post is pointed at the first swarm. Private people and pile-ons are screened
   out first. `X_LISTEN=0` switches it all off. `X_BEARER_TOKEN` also lets the Scout search X.

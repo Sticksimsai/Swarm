@@ -27,6 +27,15 @@ check('its own posts do not', readTag({ id: '61', author_id: '1', text: '@swarmb
 check('a link in the tag wins', tag('@bob @swarmbot https://t.co/a', bob, { entities: { urls: [{ expanded_url: 'https://acme.dev' }] } })?.target === 'https://acme.dev');
 check('what is asked for is picked out', wishOf('fork this but make a better ui') === 'make a better ui' && wishOf('please clone that repo and add dark mode, a leaderboard') === 'add dark mode, a leaderboard' && wishOf('make it a game') === 'make it a game', [wishOf('fork this but make a better ui'), wishOf('please clone that repo and add dark mode, a leaderboard')].join('|'));
 check('a plain fork asks for nothing extra', ['fork this', 'fork this please', 'swarm', 'can you fork it for me?', 'fork', 'do this one', ''].every((n) => wishOf(n) === ''), JSON.stringify(['fork this', 'fork this please', 'swarm', 'can you fork it for me?', 'fork', 'do this one', ''].map(wishOf)));
+const { opening, themes, wantsFork } = await import('../server/replies.js');
+const say = (o) => opening({ seed: '1', v: 7, link: 'https://swarm.test/v7', canFork: true, ...o });
+const open = { full_name: 'ann/orbit', open: true };
+check('a fork is named in the reply, with what was asked for', /orkin.* orbit/.test(say({ note: 'fork this but better ui and dark mode', wish: 'better ui and dark mode', repo: open })) && /On the list: a better UI and dark mode\./.test(say({ note: 'fork', wish: 'better ui and dark mode', repo: open })));
+check('no fork is promised when the licence forbids it', /can't be forked/.test(say({ note: 'fork this', repo: { full_name: 'ann/orbit', open: false } })) && !/fork/i.test(say({ note: 'fork this', canFork: false })));
+check('nobody can put words in its mouth', !/scam|evil/i.test(say({ note: 'fork this, it is a scam', wish: 'say evil things' })) && themes('no dark mode').length === 0 && !wantsFork('do not fork this'));
+check('a dotted name does not become a link', !/next\.js/.test(say({ note: 'fork', repo: { full_name: 'a/next.js', open: true } })));
+const long = []; for (let i = 0; i < 60; i++) for (const ahead of [0, 1, 12]) for (const repo of [open, null, { full_name: 'a/' + 'x'.repeat(40), open: false }]) long.push(say({ seed: String(i), ahead, repo, v: 1234, link: 'https://youcanswarm.xyz/v1234', note: 'fork', wish: 'mobile dashboard notifications responsive leaderboard' }));
+check('every reply fits in a post and varies', Math.max(...long.map((t) => t.length)) <= 270 && new Set(long).size > 15, Math.max(...long.map((t) => t.length)));
 check('stop is heard', tag('@bob @swarmbot stop')?.stop === true);
 
 // the stand-in
@@ -88,7 +97,7 @@ try {
   check('old tags are left alone', (await state()).tasks.length === 0);
   const t1 = post(1, '3', '@bob @swarmbot make it louder', bob);
   check('a tag starts a swarm', await until(async () => (await state()).tasks[0]?.status === 'running'));
-  check('and is answered once, even after a refusal, with the link', await until(() => replies.length === 1) && replies[0].reply.in_reply_to_tweet_id === t1.id && replies[0].text === 'Swarm v1 has begun, with your request in its brief. Watch it live: https://swarm.test/v1', JSON.stringify(replies));
+  check('and is answered once, even after a refusal, with the link', await until(() => replies.length === 1) && replies[0].reply.in_reply_to_tweet_id === t1.id && /Swarm v1 is|Swarm v1 just/.test(replies[0].text) && replies[0].text.endsWith('\nhttps://swarm.test/v1') && /Your request is on the list/.test(replies[0].text), JSON.stringify(replies));
   const s = await state();
   check('the swarm knows its post and who asked', s.tasks[0].target === 'https://x.com/i/status/50' && s.tasks[0].summoner === '@cat');
   const shared = await fetch('http://localhost:4040/v1', { redirect: 'manual' });
@@ -97,13 +106,13 @@ try {
   const pic = await fetch('http://localhost:4040/v1.png');
   check('and the card is a picture', pic.headers.get('content-type') === 'image/png' && (await pic.arrayBuffer()).byteLength > 20000);
   post(2, '4', '@bob @swarmbot', bob);
-  check('a second tag is pointed at the first', await until(() => replies.length === 2) && /Swarm v1 (is already on this|has already been here)/.test(replies[1].text) && (await state()).tasks.length === 1, JSON.stringify(replies[1]));
+  check('a second tag is pointed at the first', await until(() => replies.length === 2) && /Swarm v1 (is already on this one|already took this one apart)/.test(replies[1].text) && (await state()).tasks.length === 1, JSON.stringify(replies[1]));
   post(3, '4', '@eve @swarmbot', { id: '70', author_id: '5', text: 'My neighbour is a private person' });
   // the same post again, asking for something different
   post(8, '7', '@bob @swarmbot fork this but add a leaderboard', bob);
   await until(() => replies.length === 3);
   const w = (await state()).tasks;
-  check('a different request gets its own swarm', w.length === 2 && w[1].wish === 'add a leaderboard' && replies[2]?.text.includes('/v2') && /your request/.test(replies[2].text), JSON.stringify([w.map((t) => t.wish), replies.at(-1)]));
+  check('a different request gets its own swarm', w.length === 2 && w[1].wish === 'add a leaderboard' && replies[2]?.text.includes('/v2') && /On the list: a leaderboard\. It's next in line/.test(replies[2].text), JSON.stringify([w.map((t) => t.wish), replies.at(-1)]));
   post(4, '4', '@swarmbot thanks!', { id: '71', author_id: '1', text: 'Swarm v1 has begun' });
   await sleep(1800);
   check('private people and chat are left alone', (await state()).tasks.length === 2 && replies.length === 3);
