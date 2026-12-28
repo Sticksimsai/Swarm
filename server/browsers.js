@@ -4,7 +4,7 @@ import { chromium } from 'playwright-core';
 import { assertPublicUrl, hostAllowed } from './guard.js';
 import { bus, emit, bump, isDesigned } from './store.js';
 import { HEADERS, dress, fontFile } from './build.js';
-import { startMemoryGuard, killBrowser, MARK } from './memory.js';
+import { startMemoryGuard, killBrowser, sleepBrowser, pinBrowser, MARK } from './memory.js';
 
 const COUNT = Math.max(1, Math.min(6, Number(process.env.BROWSERS || 3)));
 // LITE=1 trades some fidelity for memory, so one browser fits a 512 MB server. Two GB is enough for three.
@@ -81,7 +81,7 @@ class Slot {
     this.page.on('dialog', (d) => d.dismiss().catch(() => {}));
     const cdp = await context.newCDPSession(this.page);
     cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
-      cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+      setTimeout(() => cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {}), 350); // the next one is only drawn after this
       this.push(Buffer.from(data, 'base64'));
     });
     await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 62, maxWidth: VIEW.width, maxHeight: VIEW.height, everyNthFrame: 4 });
@@ -91,7 +91,7 @@ class Slot {
   push(buf) {
     if (this.parked) return; // keep the last real picture on the wall
     const now = Date.now();
-    if (now - this.lastFrameAt < 180) return; // ~5 fps is plenty
+    if (now - this.lastFrameAt < 300) return; // about 3 a second is plenty
     this.lastFrameAt = now;
     this.frame = buf;
     this.n += 1;
@@ -213,7 +213,22 @@ class Slot {
   }
 
   // Run something in the page, but never let it take the server down or hang the swarm.
+  wake() {
+    clearTimeout(this.nap);
+    if (this.asleep) sleepBrowser(this.index, false);
+    this.asleep = false;
+  }
+  rest(after = 1500) {
+    clearTimeout(this.nap);
+    this.nap = setTimeout(() => {
+      if (!this.page || stopping) return;
+      this.asleep = true;
+      sleepBrowser(this.index, true);
+    }, after);
+  }
+
   async guarded(job, ms, heavy) {
+    this.wake();
     this.tooHeavy = false;
     try {
       let timer;
@@ -232,6 +247,8 @@ class Slot {
       this.boxes = [];
       this.announce();
       throw new Error(heavy);
+    } finally {
+      this.rest();
     }
   }
 
@@ -384,6 +401,8 @@ class Slot {
 
   release() {
     if (this.page) {
+      this.wake();
+      this.rest(3000);
       this.parked = true;
       this.page.goto('about:blank').catch(() => {}); // hand the page's memory back
     }
@@ -420,11 +439,16 @@ async function launch(slot) {
     browser.on('disconnected', () => {
       slot.page = null;
       slot.browser = null;
+      slot.asleep = false;
+      clearTimeout(slot.nap);
       if (stopping) return;
       console.error(`[browsers] browser ${slot.index + 1} exited; relaunching`);
       setTimeout(() => launch(slot), 1000);
     });
+    pinBrowser(slot.index);
     await slot.init(browser);
+    pinBrowser(slot.index);
+    if (!slot.agent) slot.rest(3000);
     slot.failures = 0;
     browserError = null;
   } catch (e) {
@@ -444,6 +468,7 @@ export async function startBrowsers() {
 
 export async function stopBrowsers() {
   stopping = true;
+  for (const s of slots) s.wake();
   await Promise.race([Promise.all(slots.map((s) => s.browser && s.browser.close().catch(() => {}))), new Promise((r) => setTimeout(r, 2000))]);
   for (const s of slots) killBrowser(s.index); // whatever is left
 }

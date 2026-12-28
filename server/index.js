@@ -119,7 +119,11 @@ function snapshot() {
   };
 }
 
-app.get('/api/state', (_req, res) => res.json(snapshot()));
+let state = { at: 0, text: '' }; // a crowd arriving together shares one copy
+app.get('/api/state', (_req, res) => {
+  if (Date.now() - state.at > 250) state = { at: Date.now(), text: JSON.stringify(snapshot()) };
+  res.type('json').send(state.text);
+});
 
 app.get('/api/tasks/:id', (req, res) => {
   const t = db.tasks.find((x) => x.id === req.params.id && isShown(x));
@@ -194,7 +198,8 @@ app.post('/api/tasks/:id/rebuild', (req, res) => {
 app.get('/api/stream', (req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.write('retry: 3000\n\n');
-  const onEvent = (ev) => res.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev.data)}\n\n`);
+  // written out once, however many people are watching
+  const onEvent = (ev) => res.write((ev.wire ??= `event: ${ev.type}\ndata: ${JSON.stringify(ev.data)}\n\n`));
   bus.on('event', onEvent);
   const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
   req.on('close', () => {

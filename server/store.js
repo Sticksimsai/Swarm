@@ -21,10 +21,12 @@ for (const t of db.tasks) {
     t.status = 'done';
     for (const k of ['redo', 'findings', 'dossier', 'styles', 'draft']) delete t[k];
   }
-  if (t.status === 'running') {
-    // somebody was given the link, so it goes back in line and starts again, once
-    if (!t.restarted) Object.assign(t, { status: 'queued', restarted: true, agents: {}, findings: {}, startedAt: null });
-    else Object.assign(t, { status: 'failed', error: 'Interrupted by a restart', finishedAt: Date.now() });
+  const cut = 'Interrupted by a restart';
+  if (t.status === 'running' || (t.status === 'failed' && t.error === cut && Date.now() - t.finishedAt < 6 * 3600_000)) {
+    // somebody was given the link, so it goes back in line and starts again, up to three times
+    t.restarts = (t.restarts ?? (t.restarted ? 1 : 0)) + 1;
+    if (t.restarts <= 3) Object.assign(t, { status: 'queued', error: null, agents: {}, findings: {}, startedAt: null, finishedAt: null, pages: 0 });
+    else if (t.status === 'running') Object.assign(t, { status: 'failed', error: 'Interrupted by a restart', finishedAt: Date.now() });
   }
 }
 
