@@ -63,12 +63,17 @@ function notice(text) {
   $('notice').textContent = text || '';
   $('notice').hidden = !text;
 }
+// The form lives at /summon, for whoever runs the site. Everyone else starts a swarm from X.
+const OWNER = location.pathname === '/summon';
+$('summon').hidden = !OWNER;
+$('pitch').hidden = $('xLink').hidden = OWNER;
 function renderTop() {
   const c = S.config;
   $('key').disabled = !c.summonNeedsKey;
   $('summon').querySelector('button').disabled = !c.summonAvailable;
   $('target').placeholder = c.xHandle ? `Paste a link, or tag @${c.xHandle} under any post on X` : 'Paste a link or project name to summon a swarm';
   if (c.browserError) notice('Browsers are offline: ' + c.browserError);
+  else if (!OWNER && c.mode !== 'test') notice('');
   else if (c.mode === 'no-key') notice('Add ANTHROPIC_API_KEY to start the agents. Summons queue up until then.');
   else if (c.mode === 'test') notice('Test model: browsers and pipeline are real, the text is scripted.');
   else if (!c.summonAvailable) notice('Set ADMIN_KEY to summon from this page.');
@@ -1099,7 +1104,7 @@ function drawWires() {
 $('find').addEventListener('input', renderDatabase);
 $('download').addEventListener('click', async () => {
   const res = await fetch('/api/dataset', { headers: { 'x-admin-key': $('key').value } }).catch(() => null);
-  if (!res || !res.ok) { $('download').textContent = 'Enter your summon key on the home page first'; return; }
+  if (!res || !res.ok) { $('download').textContent = 'Your saved key was not accepted'; return; }
   const a = el('a');
   a.href = URL.createObjectURL(await res.blob());
   a.download = 'swarm-dataset.jsonl';
@@ -1276,6 +1281,7 @@ addEventListener('keydown', (e) => {
 
 // ---------- summon ----------
 try { $('key').value = localStorage.getItem('swarmKey') || ''; } catch { /* storage unavailable */ }
+$('download').hidden = !$('key').value; // the dataset is for whoever holds the key
 $('summon').addEventListener('submit', async (e) => {
   e.preventDefault();
   const key = $('key').value;

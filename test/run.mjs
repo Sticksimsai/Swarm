@@ -30,6 +30,9 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(base, { waitUntil: 'domcontentloaded' });
+  check('visitors see the X link and no key box', await page.evaluate(() => summon.hidden && !xLink.hidden && xLink.href === 'https://x.com/YouCanSwarm'));
+  await page.goto(base + '/summon');
+  await page.waitForSelector('#target', { state: 'visible' });
   await page.fill('#target', 'http://localhost:4010/');
   await page.fill('#note', 'make it a honey-themed version');
   await page.fill('#key', 'testkey');

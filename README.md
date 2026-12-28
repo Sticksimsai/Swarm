@@ -53,7 +53,7 @@ Recordings live in `DATA_DIR/runs`. Past `PICTURES_MB` (700) the oldest runs los
     cp .env.example .env    # fill in ANTHROPIC_API_KEY and ADMIN_KEY
     node --env-file=.env server/index.js
 
-Open http://localhost:3000, paste a link, enter the summon key, press Summon.
+Open http://localhost:3000/summon, paste a link, enter the summon key, press Summon.
 
 ## Deploy on Render
 

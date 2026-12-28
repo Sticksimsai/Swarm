@@ -35,6 +35,7 @@ function send(res, { title = 'Swarm', text = 'Drop a link, release the swarm. AI
 }
 app.get(['/', '/index.html'], (_req, res) => send(res));
 app.get('/database', (_req, res) => send(res, { title: 'Swarm database', url: '/database' }));
+app.get('/summon', (_req, res) => { res.set('X-Robots-Tag', 'noindex'); send(res); });
 app.get(/^\/find\/([a-f0-9]+)$/, (req, res) => send(res, { title: 'Swarm database', url: req.path }));
 const swarmBy = (n) => db.tasks.find((t) => t.seq + 1 === Number(n));
 app.get(/^\/v(\d{1,6})(?:\/(article|build))?$/, (req, res) => {

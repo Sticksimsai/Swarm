@@ -38,6 +38,12 @@ ul, ol, dl, dd, p { margin: 0; padding: 0; list-style: none; }
 .bee svg { width: 36px; height: auto; shape-rendering: crispEdges; }
 .bee:hover { background: var(--w); color: var(--k); }
 .top { flex: none; display: flex; border-bottom: 1px solid var(--g3); position: relative; z-index: 4; background: var(--k); }
+.pitch { flex: 1; align-self: center; padding: 0 22px; font-size: 13px; color: var(--g1); }
+.pitch b { color: var(--w); font-weight: 600; }
+.x svg { flex: none; width: 15px; height: 15px; }
+.top .x { flex: none; display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 26px; background: var(--w); color: var(--k); font: 600 13px var(--mono); text-decoration: none; }
+.top .x:hover { background: var(--k); color: var(--w); box-shadow: inset 0 0 0 1px var(--w); }
+.act.x { display: inline-flex; align-items: center; }
 .summon { flex: 1; display: grid; grid-template-columns: 1.7fr 1.1fr 140px auto; height: 54px; }
 .summon input, .summon select, #find {
   background: var(--k); border: 0; border-right: 1px solid var(--g3); border-radius: 0;
@@ -254,6 +260,9 @@ details .doc { font-size: 15px; padding: 6px 0 16px; }
   body { overflow: auto; height: auto; min-height: 100%; }
   .top { flex-wrap: wrap; }
   .top .bee { height: 54px; border: 0; }
+  .pitch { flex: 1 1 0; padding: 0 12px 0 0; }
+  .top .x { padding: 0 19px; }
+  .top .x span { display: none; }
   .summon { flex: 1 0 100%; height: auto; grid-template-columns: 1fr; border-top: 1px solid var(--g3); }
   .summon input, .summon button { height: 46px; font-size: 16px; border-bottom: 1px solid var(--g3); }
   .home { display: block; }
