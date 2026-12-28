@@ -22,14 +22,16 @@ for (const t of db.tasks) {
     for (const k of ['redo', 'findings', 'dossier', 'styles', 'draft']) delete t[k];
   }
   const cut = 'Interrupted by a restart';
+  const dry = t.status === 'failed' && /credit balance/i.test(t.error || '');
   const again = t.status === 'failed' && (t.error === cut || /credit balance/i.test(t.error || '')) && Date.now() - t.finishedAt < 6 * 3600_000;
   if (t.status === 'running' || again) {
     // somebody was given the link, so it goes back in line and carries on, up to six times
-    t.restarts = (t.restarts ?? (t.restarted ? 1 : 0)) + 1;
+    if (!dry) t.restarts = (t.restarts ?? (t.restarted ? 1 : 0)) + 1;
     // finished research is kept, so only the part that was cut off is done again
     const kept = {};
+    if (dry && !t.findings) try { t.findings = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'runs', t.id, 'run.json'), 'utf8')).findings; } catch { /* nothing kept */ }
     for (const r of ['scout', 'hunter', 'mapper', 'reader']) if (((t.agents || {})[r] || {}).status === 'done' && (t.findings || {})[r]) kept[r] = t.findings[r];
-    if (t.restarts <= 6) Object.assign(t, { status: 'queued', error: null, agents: {}, findings: {}, startedAt: null, finishedAt: null, ...(Object.keys(kept).length ? { kept } : { pages: 0 }) });
+    if (dry || t.restarts <= 6) Object.assign(t, { status: 'queued', error: null, agents: {}, findings: {}, startedAt: null, finishedAt: null, ...(Object.keys(kept).length ? { kept } : { pages: 0 }) });
     else if (t.status === 'running') Object.assign(t, { status: 'failed', error: 'Interrupted by a restart', finishedAt: Date.now() });
   }
 }

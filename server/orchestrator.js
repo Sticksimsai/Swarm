@@ -4,7 +4,7 @@ import path from 'node:path';
 import { db, bus, save, emit, bump, log, newId, brainSave, brainSearch, playbook, styleSave, archiveRun, describe, prunePictures, runDir, loadRun, taskSummary, isShown } from './store.js';
 import { slots } from './browsers.js';
 import { FONTS, releaseDraft, dropDraft, readBuild } from './build.js';
-import { runAgent, suitable, live, mock, MODEL, MODELS, BUILD_MODEL } from './agent.js';
+import { runAgent, isDry, hasCredit, suitable, live, mock, MODEL, MODELS, BUILD_MODEL } from './agent.js';
 import { buildTools } from './tools.js';
 import * as github from './github.js';
 import { openCode } from './code.js';
@@ -228,6 +228,8 @@ bus.on('event', ({ type, data }) => {
   }
 });
 
+let dry = false; // out of credit: nothing new starts until it is back
+const paid = (task) => { if (task.short) throw new Error('Paused until there is credit'); };
 async function runRole(task, roleId, code = null) {
   const role = ROLE[roleId];
   let slot = null;
@@ -279,6 +281,7 @@ async function runRole(task, roleId, code = null) {
     mark(task, roleId, 'done');
     return res;
   } catch (e) {
+    if (isDry(e)) { dry = true; task.short = true; }
     const msg = (e && e.message ? e.message : String(e)).split('\n')[0].slice(0, 240);
     task.findings[roleId] = `Failed: ${msg}`;
     log(roleId, 'error', msg, task.id);
@@ -436,6 +439,7 @@ async function runTask(task) {
 
   // Phase 1: three agents fan out at once, each with its own browser.
   const [scout, hunter, mapper] = await Promise.all(['scout', 'hunter', 'mapper'].map(research));
+  paid(task);
   if (!scout && !hunter && !mapper) throw new Error(`All research agents failed (${task.agents.scout.note})`);
 
   if (Object.keys(kept).length) log('system', 'info', `Carrying on after a restart, with the work of ${Object.keys(kept).length} agents kept`, task.id);
@@ -460,12 +464,15 @@ async function runTask(task) {
   else skip(task, 'reader', 'No public repository found');
 
   // Phase 3: fork. Plain code, no model: only open-licensed repos, only when switched on.
+  paid(task);
   await forkIt(task);
 
   // Phase 4 and 5: design the swarm's version, then write it all up.
   await Promise.all([build(task), changeCode(task)]);
+  paid(task);
   await pushToFork(task);
   const scribe = await runRole(task, 'scribe');
+  paid(task);
   if (!scribe) throw new Error(`The dossier could not be written (${task.agents.scribe.note})`);
 
   task.dossier = scribe.report;
@@ -554,7 +561,7 @@ export function enqueue({ source, target, model, context = '', note = '', summon
 }
 
 export function kick() {
-  while (modelReady && running.size < AT_ONCE) {
+  while (modelReady && !dry && running.size < AT_ONCE) {
     const room = roomToday();
     const next = db.tasks.filter((t) => t.status === 'queued' && !running.has(t) && (room || t.vip));
     const task = next.find((t) => t.vip) || next[0]; // unlimited accounts go to the front
@@ -581,10 +588,26 @@ async function fly(task) {
     task.status = 'done';
     log('system', 'info', 'Article ready', task.id);
   } catch (e) {
+    if (task.short && !task.redo) {
+      // back in line with the research it has finished; no fault of the swarm, so nothing is marked failed
+      const kept = Object.fromEntries(['scout', 'hunter', 'mapper', 'reader'].filter((r) => (task.agents[r] || {}).status === 'done' && task.findings[r]).map((r) => [r, task.findings[r]]));
+      Object.assign(task, { status: 'queued', agents: {}, findings: {}, startedAt: null, ...(Object.keys(kept).length ? { kept } : {}) });
+      log('system', 'info', 'Paused. It carries on by itself', task.id);
+      return;
+    }
     task.status = task.redo ? 'done' : 'failed';
     if (!task.redo) task.error = (e && e.message ? e.message : String(e)).slice(0, 300);
     log('system', 'error', `Run failed: ${task.error}`, task.id);
   } finally {
+    delete task.short;
+    if (task.status === 'queued') {
+      recs.delete(task.id);
+      running.delete(task);
+      save();
+      emit('task', taskSummary(task));
+      crews.delete(task.id);
+      return;
+    }
     task.finishedAt = Date.now();
     delete task.problems;
     delete task.previous;
@@ -626,6 +649,12 @@ async function maybeScout() {
 export function startQueue() {
   setInterval(maybeScout, 60_000).unref();
   setInterval(kick, 5 * 60_000).unref();
+  setInterval(async () => {
+    if (!dry || !(await hasCredit()) || !dry) return;
+    dry = false;
+    console.log('[queue] credit is back; carrying on');
+    kick();
+  }, process.env.MOCK_DRY ? 1000 : 45_000).unref();
   setTimeout(maybeScout, 5000);
   kick();
 }

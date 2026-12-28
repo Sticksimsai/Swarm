@@ -1,4 +1,5 @@
 // One subagent = one Claude tool-use loop with its own role, tools and step budget.
+import fs from 'node:fs';
 import Anthropic from '@anthropic-ai/sdk';
 
 export const MODEL = process.env.SWARM_MODEL || 'claude-sonnet-5-6';
@@ -10,6 +11,17 @@ export const live = !mock && !!process.env.ANTHROPIC_API_KEY;
 const MAX_STEPS = Math.max(3, Number(process.env.AGENT_MAX_STEPS || 12));
 
 const client = live ? new Anthropic() : null;
+
+// Running out of credit is a pause, not a failure: nothing is lost, and work goes on after a top-up.
+export const isDry = (e) => /credit balance/i.test((e && e.message) || '');
+const mockDry = () => { if (process.env.MOCK_DRY && fs.existsSync(process.env.MOCK_DRY)) throw new Error('400 Your credit balance is too low (test)'); };
+export async function hasCredit() {
+  try {
+    if (mock) mockDry();
+    else await client.messages.create({ model: 'claude-haiku-5-5', max_tokens: 1, messages: [{ role: 'user', content: 'Hi' }] });
+    return true;
+  } catch (e) { return !isDry(e) && !!e.status && e.status < 500 && e.status !== 429; }
+}
 
 // Each step resends the conversation so far. Marking its end as cacheable means the repeat is
 // read back at the cheaper cached rate instead of being paid for in full every time.
@@ -57,6 +69,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Scripted stand-in for the model, used by the test run so the real pipeline, tools,
 // browsers and dashboard can be exercised without an API key.
 async function mockCreate({ system, tools, messages }, onDelta, onCode) {
+  mockDry();
   const turn = messages.filter((m) => m.role === 'assistant').length;
   const role = (/You are (\w+)/.exec(system) || [])[1] || '';
   const pages = (process.env.MOCK_URLS || '').split(',').filter(Boolean);

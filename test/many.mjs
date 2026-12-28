@@ -12,7 +12,7 @@ const web = http.createServer((q, r) => {
   r.writeHead(200, { 'content-type': 'text/html' }).end(fixture(q.url));
 }).listen(4061);
 const at = 'http://localhost:4061';
-const env = { ...process.env, PORT: '4060', DATA_DIR: '/tmp/swarm-many-data', SWARM_MOCK: '1', ALLOW_LOCAL: '1', BROWSERS: '3', LITE: '0', MEMORY_LIMIT_MB: '1600', BROWSER_LIMIT_MB: '700', ADMIN_KEY: 'k', MOCK_URLS: ['/', '/repo', '/raw'].map((p) => at + p).join(), CHROME_PATH: process.env.CHROME_PATH || '/usr/bin/google-chrome' };
+const env = { ...process.env, PORT: '4060', DATA_DIR: '/tmp/swarm-many-data', SWARM_MOCK: '1', MOCK_DRY: '/tmp/swarm-dry', ALLOW_LOCAL: '1', BROWSERS: '3', LITE: '0', MEMORY_LIMIT_MB: '1600', BROWSER_LIMIT_MB: '700', ADMIN_KEY: 'k', MOCK_URLS: ['/', '/repo', '/raw'].map((p) => at + p).join(), CHROME_PATH: process.env.CHROME_PATH || '/usr/bin/google-chrome' };
 fs.rmSync(env.DATA_DIR, { recursive: true, force: true });
 const boot = () => { const s = spawn('node', ['server/index.js'], { env, stdio: ['ignore', 'ignore', 'pipe'] }); s.stderr.on('data', (d) => { err += d; }); return s; };
 let err = '';
@@ -68,6 +68,15 @@ try {
   check('a restart starts it over', await until(async () => { s = await state(); return s.tasks[4].status === 'done'; }, 90) && s.tasks[4].seq === 4, JSON.stringify(s.tasks[4]?.status));
   const log5 = (await state()).log.filter((l) => l.taskId === s.tasks[4].id);
   check('and keeps the research it had finished', log5.some((l) => /with the work of [34] agents kept/.test(l.text)) && !log5.some((l) => ['scout', 'hunter', 'mapper'].includes(l.role) && l.kind === 'tool') && s.tasks[4].pages > 0, JSON.stringify(log5.map((l) => l.role + ' ' + l.text).slice(0, 6)));
+  // out of credit halfway: it waits, then carries on with its research once there is credit again
+  await summon(6);
+  await until(async () => ['scout', 'hunter', 'mapper'].every(((a) => (r) => a[r]?.status === 'done')((await state()).tasks[5].agents)), 60);
+  fs.writeFileSync('/tmp/swarm-dry', '');
+  check('out of credit is a pause, not a failure', await until(async () => (await state()).tasks[5].status === 'queued', 40));
+  await sleep(2500);
+  check('and nothing starts meanwhile', (await state()).tasks[5].status === 'queued');
+  fs.rmSync('/tmp/swarm-dry');
+  check('it carries on by itself after a top-up', await until(async () => { s = await state(); return s.tasks[5].status === 'done'; }, 90) && s.log.filter((l) => l.taskId === s.tasks[5].id && l.role === 'scout' && l.kind === 'tool').length <= 4 && s.log.some((l) => l.taskId === s.tasks[5].id && /agents kept/.test(l.text)), JSON.stringify(s.tasks[5]?.status));
   check('no page errors', errors.length === 0, errors.join());
   check('nothing thrown in the server', !/queue\]|TypeError|ReferenceError/.test(err), err.slice(0, 400));
 } catch (e) { console.log('FAIL exception', e.stack); fail++; } finally { if (browser) await browser.close(); server.kill('SIGTERM'); web.close(); await sleep(2500); }
