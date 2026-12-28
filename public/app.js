@@ -69,7 +69,14 @@ function notice(text) {
 // The form lives at /summon, for whoever runs the site. Everyone else starts a swarm from X.
 const OWNER = location.pathname === '/summon';
 $('summon').hidden = !OWNER;
-$('pitch').hidden = $('xLink').hidden = OWNER;
+$('pitch').hidden = $('xLink').hidden = $('ca').hidden = OWNER;
+$('ca').addEventListener('click', async () => {
+  let ok = false;
+  try { await navigator.clipboard.writeText($('ca').dataset.ca); ok = true; } catch { /* not allowed here */ }
+  if (!ok) prompt('Copy the contract address', $('ca').dataset.ca);
+  $('caSaid').textContent = ok ? 'Copied' : 'Copy';
+  setTimeout(() => { $('caSaid').textContent = 'Copy'; }, 1800);
+});
 function renderTop() {
   const c = S.config;
   $('key').disabled = !c.summonNeedsKey;

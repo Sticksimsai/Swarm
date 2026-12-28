@@ -40,6 +40,11 @@ ul, ol, dl, dd, p { margin: 0; padding: 0; list-style: none; }
 .top { flex: none; display: flex; border-bottom: 1px solid var(--g3); position: relative; z-index: 4; background: var(--k); }
 .pitch { flex: 1; align-self: center; padding: 0 22px; font-size: 13px; color: var(--g1); }
 .pitch b { color: var(--w); font-weight: 600; }
+.ca { flex: none; display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 22px; background: var(--k); color: var(--g1); border: 0; border-left: 1px solid var(--g3); font: 13px var(--mono); cursor: pointer; }
+.ca b { color: var(--w); font-weight: 600; }
+.ca i { min-width: 46px; font-style: normal; text-align: right; text-decoration: underline; text-underline-offset: 3px; color: var(--w); }
+.ca:hover { background: var(--g3); color: var(--w); }
+.ca .short { display: none; }
 .x svg { flex: none; width: 15px; height: 15px; }
 .top .x { flex: none; display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 26px; background: var(--w); color: var(--k); font: 600 13px var(--mono); text-decoration: none; }
 .top .x:hover { background: var(--k); color: var(--w); box-shadow: inset 0 0 0 1px var(--w); }
@@ -258,7 +263,12 @@ details .doc { font-size: 15px; padding: 6px 0 16px; }
   .base { gap: 32px; }
   .counters dd { font-size: 28px; }
 }
+@media (max-width: 1320px) {
+  .ca .full { display: none; }
+  .ca .short { display: inline; }
+}
 @media (max-width: 860px) {
+  .top .ca { order: 5; flex: 1 0 100%; height: 44px; justify-content: center; border: 0; border-top: 1px solid var(--g3); }
   body { overflow: auto; height: auto; min-height: 100%; }
   .top { flex-wrap: wrap; }
   .top .bee { height: 54px; border: 0; }
